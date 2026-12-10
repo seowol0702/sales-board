@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>지역별 미팅 업체 현황판</title>
+<style>
+  :root {
+    --primary: #2563eb; --green: #16a34a; --red: #dc2626; --gray: #6b7280;
+    --bg: #f8fafc; --panel: #fff; --border: #e2e8f0; --text: #1e293b;
+    --nav-h: 58px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; font-family: 'Segoe UI', 'Malgun Gothic', sans-serif; color: var(--text); background: var(--bg); overflow: hidden; }
+  button { font-family: inherit; }
+
+  /* ── 로그인/설정 ── */
+  .fullscreen { position: fixed; inset: 0; z-index: 5000; background: var(--bg);
+    display: none; align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }
+  .fullscreen.show { display: flex; }
+  .auth-card { background: var(--panel); border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.12);
+    padding: 28px 24px; width: 100%; max-width: 360px; }
+  .auth-card h1 { font-size: 19px; text-align: center; margin-bottom: 4px; }
+  .auth-card .sub { text-align: center; color: var(--gray); font-size: 13px; margin-bottom: 20px; }
+  .auth-tabs { display: flex; border-bottom: 2px solid var(--border); margin-bottom: 18px; }
+  .auth-tabs button { flex: 1; padding: 10px; border: none; background: none; font-size: 15px; font-weight: 700;
+    color: var(--gray); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+  .auth-tabs button.on { color: var(--primary); border-bottom-color: var(--primary); }
+  .auth-err { color: var(--red); font-size: 13px; margin-top: 10px; min-height: 18px; text-align: center; }
+
+  /* ── 레이아웃 ── */
+  #app { display: none; flex-direction: column; height: 100%; }
+  #app.show { display: flex; }
+  header { background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 12px 16px; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  header h1 { font-size: 16px; flex: 1; }
+  header .who { font-size: 12.5px; color: var(--gray); }
+  main { flex: 1; overflow: hidden; position: relative; }
+  .view { position: absolute; inset: 0; overflow-y: auto; display: none; padding-bottom: 12px; }
+  .view.active { display: block; }
+  #viewMap { overflow: hidden; }
+  #mapBox { width: 100%; height: 100%; }
+
+  nav { display: flex; background: var(--panel); border-top: 1px solid var(--border);
+    height: var(--nav-h); flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; border: none; background: none; font-size: 11.5px; color: var(--gray);
+    cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+  nav button .ico { font-size: 20px; }
+  nav button.on { color: var(--primary); font-weight: 700; }
+
+  /* ── 공통 ── */
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    margin: 12px 12px 0; padding: 14px; }
+  .card h3 { font-size: 14.5px; margin-bottom: 10px; }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 700; color: var(--gray); margin-bottom: 4px; }
+  .field input, .field textarea, .field select {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 15px; font-family: inherit; background: #fff; }
+  .field textarea { resize: vertical; min-height: 64px; }
+  .btn { padding: 11px 14px; border: none; border-radius: 10px; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+  .btn.save { background: var(--primary); color: #fff; }
+  .btn.cancel { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+  .btn.danger { background: #fef2f2; color: var(--red); border: 1px solid #fecaca; }
+  .btn.small { padding: 7px 11px; font-size: 13px; }
+  .btn:disabled { opacity: .5; }
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+  .badge { display: inline-block; color: #fff; border-radius: 10px; font-size: 11px; padding: 1.5px 8px; }
+  .muted { color: var(--gray); font-size: 13px; }
+
+  /* 상태 칩 */
+  .st-chip { display: inline-block; font-size: 11.5px; font-weight: 700; border: 1.5px solid;
+    border-radius: 10px; padding: 1px 8px; background: #fff; }
+  .stat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stat-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 6px 10px; text-align: center; min-width: 64px; }
+  .stat-box b { display: block; font-size: 17px; }
+  .stat-box span { font-size: 11px; color: var(--gray); }
+
+  /* 캘린더 */
+  #calHead { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 12px 0 4px; }
+  #calHead h2 { font-size: 17px; }
+  #calHead button { border: none; background: none; font-size: 20px; cursor: pointer; padding: 4px 12px; color: var(--gray); }
+  #calGrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 8px; }
+  .cal-dow { text-align: center; font-size: 11.5px; color: var(--gray); font-weight: 700; padding: 4px 0; }
+  .cal-cell { background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    min-height: 74px; padding: 3px; cursor: pointer; overflow: hidden; }
+  .cal-cell.dim { opacity: .4; }
+  .cal-cell .d { font-size: 11.5px; font-weight: 700; padding: 1px 3px; }
+  .cal-cell.today .d { color: #fff; background: var(--primary); border-radius: 8px; display: inline-block; padding: 1px 6px; }
+  .cal-ev { font-size: 10px; border-radius: 4px; padding: 1px 3px; margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #e0e7ff; color: #3730a3; }
+  .cal-ev.plan { background: #fef3c7; color: #92400e; }
+  .cal-ev.more { background: none; color: var(--gray); }
+
+  /* 지역 */
+  .prov-tabs { display: flex; gap: 6px; padding: 12px 12px 0; flex-wrap: wrap; }
+  .prov-tabs button { border: 1px solid var(--border); background: var(--panel); border-radius: 18px;
+    padding: 8px 14px; font-size: 13.5px; font-weight: 700; cursor: pointer; color: var(--text); }
+  .prov-tabs button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .city-item { display: flex; align-items: center; padding: 13px 14px; border-bottom: 1px solid var(--border);
+    cursor: pointer; background: var(--panel); }
+  .city-item .nm { font-weight: 700; font-size: 15px; flex: 1; }
+  .biz-item { padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--panel); cursor: pointer; }
+  .biz-item .b-head { display: flex; align-items: center; gap: 6px; }
+  .biz-item .b-name { font-weight: 700; font-size: 15px; flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .biz-item .b-sub { font-size: 12.5px; color: var(--gray); margin-top: 3px; }
+  .filters { display: flex; gap: 6px; padding: 10px 12px 0; }
+  .filters input, .filters select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 13.5px; background: #fff; min-width: 0; }
+  .filters input { flex: 2; } .filters select { flex: 1; }
+  .backlink { display: inline-block; padding: 12px; font-size: 14px; color: var(--primary); font-weight: 700; cursor: pointer; }
+
+  /* 시트 */
+  .sheet { position: fixed; z-index: 1200; background: var(--panel); box-shadow: 0 -4px 24px rgba(0,0,0,.18);
+    display: none; flex-direction: column; left: 0; right: 0; bottom: 0; max-height: 86vh; border-radius: 16px 16px 0 0; }
+  @media (min-width: 641px) { .sheet { left: auto; top: 0; bottom: 0; width: 420px; max-height: none; border-radius: 0; } }
+  .sheet.open { display: flex; }
+  .sheet-head { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+  .sheet-head h2 { font-size: 16.5px; flex: 1; }
+  .close-x { background: none; border: none; font-size: 22px; cursor: pointer; color: var(--gray); padding: 0 4px; }
+  .sheet-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
+  .info-row { display: flex; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: 14px; }
+  .info-row .k { width: 80px; color: var(--gray); font-weight: 600; flex-shrink: 0; }
+  .info-row .v { flex: 1; word-break: break-all; }
+  .info-row .v a { color: var(--primary); text-decoration: none; font-weight: 600; }
+  .section-title { font-size: 13.5px; font-weight: 800; margin: 16px 0 8px; display: flex; align-items: center; }
+  .section-title span { flex: 1; }
+
+  /* 타임라인 */
+  .tl-item { background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 11px; margin-bottom: 7px; font-size: 13.5px; }
+  .tl-item .tl-head { display: flex; gap: 6px; font-size: 12px; color: var(--gray); margin-bottom: 3px; }
+  .tl-item .tl-head b { color: var(--text); }
+  .tl-item.visit { border-left: 3px solid var(--primary); }
+  .tl-item .tl-text { white-space: pre-wrap; }
+  #cmtRow { display: flex; gap: 6px; margin-bottom: 10px; }
+  #cmtRow input { flex: 1; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
+
+  .upload-hint { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 11px;
+    font-size: 12.5px; line-height: 1.6; margin-bottom: 10px; }
+  .num-marker { color: #fff; border-radius: 50%; border: 2.5px solid #fff; width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px;
+    box-shadow: 0 2px 6px rgba(0,0,0,.35); background: var(--primary); }
+  #toast { position: fixed; bottom: calc(var(--nav-h) + 18px); left: 50%; transform: translateX(-50%);
+    background: rgba(30,41,59,.93); color: #fff; padding: 10px 20px; border-radius: 10px;
+    font-size: 14px; z-index: 6000; display: none; max-width: 90vw; text-align: center; }
+  .dash-row { display: flex; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 14px; gap: 8px; }
+  .dash-row .nm { font-weight: 700; flex: 1; }
+  .dash-row .st { color: var(--gray); font-size: 12.5px; }
+  .low { color: var(--red); font-weight: 800; }
+</style>
+</head>
+<body>
+
+<div class="fullscreen" id="setupScreen">
+  <div class="auth-card"><h1>⚙ 초기 설정 필요</h1>
+    <p class="sub">index.html 상단의 서버 연결 정보를 입력해 주세요.</p></div>
+</div>
+
+<div class="fullscreen" id="authScreen">
+  <div class="auth-card">
+    <h1>📋 미팅 업체 현황판</h1>
+    <p class="sub">원주지점 · 계정으로 로그인하세요</p>
+    <div class="auth-tabs">
+      <button id="tabLogin" class="on" onclick="setAuthMode('login')">로그인</button>
+      <button id="tabSignup" onclick="setAuthMode('signup')">회원가입</button>
+    </div>
+    <div class="field" id="nameField" style="display:none"><label>이름</label>
+      <input id="aName" placeholder="예: 홍길동" autocomplete="name"></div>
+    <div class="field"><label>이메일</label>
+      <input id="aEmail" type="email" placeholder="you@example.com" autocomplete="username"></div>
+    <div class="field"><label>비밀번호</label>
+      <input id="aPw" type="password" placeholder="6자 이상" autocomplete="current-password"></div>
+    <button class="btn save" style="width:100%" id="btnAuth" onclick="doAuth()">로그인</button>
+    <div class="auth-err" id="authErr"></div>
+  </div>
+</div>
+
+<div id="app">
+  <header>
+    <h1 id="hdTitle">📋 미팅 업체 현황판</h1>
+    <span class="who" id="whoami"></span>
+  </header>
+  <main>
+    <div class="view active" id="viewCal">
+      <div id="calHead">
+        <button onclick="calMove(-1)">◀</button><h2 id="calTitle"></h2><button onclick="calMove(1)">▶</button>
+      </div>
+      <div id="calGrid"></div>
+      <div class="card" id="calLegend">
+        <span class="cal-ev plan" style="font-size:12px;padding:2px 6px">■ 미팅/일정 예정</span>
+        <span class="cal-ev" style="font-size:12px;padding:2px 6px;margin-left:6px">■ 방문 기록</span>
+      </div>
+    </div>
+    <div class="view" id="viewRegion"></div>
+    <div class="view" id="viewMap"><div id="mapBox"></div></div>
+    <div class="view" id="viewAdmin"></div>
+  </main>
+  <nav>
+    <button id="nav-viewCal" class="on" onclick="switchTab('viewCal')"><span class="ico">📅</span>캘린더</button>
+    <button id="nav-viewRegion" onclick="switchTab('viewRegion')"><span class="ico">🗂</span>지역</button>
+    <button id="nav-viewMap" onclick="switchTab('viewMap')"><span class="ico">🗺</span>지도</button>
+    <button id="nav-viewAdmin" onclick="switchTab('viewAdmin')"><span class="ico">☰</span>관리</button>
+  </nav>
+</div>
+
+<!-- 날짜 상세 -->
+<div class="sheet" id="daySheet">
+  <div class="sheet-head"><h2 id="dayTitle"></h2><button class="close-x" onclick="closeSheet('daySheet')">✕</button></div>
+  <div class="sheet-body" id="dayBody"></div>
+</div>
+
+<!-- 업체 상세 -->
+<div class="sheet" id="detailSheet">
+  <div class="sheet-head"><h2 id="dtTitle"></h2><button class="close-x" onclick="closeDetail()">✕</button></div>
+  <div class="sheet-body" id="dtBody"></div>
+</div>
+
+<!-- 업로드 -->
+<div class="sheet" id="uploadSheet">
+  <div class="sheet-head"><h2>⬆ DB 업로드 (재고 등록)</h2><button class="close-x" onclick="closeSheet('uploadSheet')">✕</button></div>
+  <div class="sheet-body">
+    <div class="upload-hint">
+      엑셀에서 <b>업체명 · 대표자명 · 전화번호 · 주소 · 사업자번호(선택) · 업종(선택)</b> 순서의
+      열을 복사해 붙여넣으세요. 지역(도/시군)은 주소에서 자동 분류됩니다.
+      업로드된 업체는 <b>재고</b>로 들어가며, 배분 전까지 팀장에게 보이지 않습니다.
+    </div>
+    <div class="field"><textarea id="upText" style="min-height:130px" placeholder="업체명	대표자명	전화번호	주소	사업자번호	업종"></textarea></div>
+    <div class="btn-row">
+      <button class="btn cancel small" onclick="document.getElementById('csvFile').click()">📄 CSV 파일</button>
+      <input type="file" id="csvFile" accept=".csv,.txt,.tsv" style="display:none" onchange="readCsv(this)">
+      <button class="btn save" style="flex:1" id="btnUpload" onclick="doUpload()">업로드</button>
+    </div>
+    <div id="upProgress" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+'use strict';
+
+/* ═══════ 서버 연결 정보 ═══════ */
+const KAKAO_JS_KEY = '27bac38e75b89f5e34e4329672feda70';
+const SUPABASE_URL = 'YOUR-SUPABASE-URL';
+const SUPABASE_ANON_KEY = 'YOUR-ANON-KEY';
+/* ═════════════════════════════ */
+
+const configured = !SUPABASE_URL.includes('YOUR-') && !SUPABASE_ANON_KEY.includes('YOUR-');
+const sb = configured ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+/* ───── 상수/헬퍼 ───── */
+const $ = id => document.getElementById(id);
+const STATUSES = { '배분됨':'#2563eb','연락중':'#f59e0b','미팅예정':'#8b5cf6','미팅완료':'#0ea5e9','계약':'#16a34a','보류':'#64748b','탈락':'#9ca3af' };
+const ACTIVE_ORDER = ['배분됨','연락중','미팅예정','미팅완료','계약','보류'];
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function todayStr(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function stColor(s){ return STATUSES[s] || '#2563eb'; }
+function stChip(s){ const c=stColor(s); return `<span class="st-chip" style="color:${c};border-color:${c}">${esc(s)}</span>`; }
+function profName(id){ return profiles.find(p=>p.id===id)?.name || '-'; }
+function isMaster(){ return me?.role==='master'; }
+function isMgr(){ return me && (me.role==='master'||me.role==='manager'); }
+function roleName(r){ return {master:'총괄',manager:'지점장',agent:'팀장'}[r]||r; }
+
+const CITY_PROV = {};
+'춘천 원주 강릉 동해 태백 속초 삼척 홍천 횡성 영월 평창 정선 철원 화천 양구 인제 고성 양양'.split(' ').forEach(c=>CITY_PROV[c]='강원');
+'수원 성남 의정부 안양 부천 광명 평택 동두천 안산 고양 과천 구리 남양주 오산 시흥 군포 의왕 하남 용인 파주 이천 안성 김포 화성 광주 양주 포천 여주 연천 가평 양평'.split(' ').forEach(c=>CITY_PROV[c]='경기');
+'청주 충주 제천 보은 옥천 영동 증평 진천 괴산 음성 단양'.split(' ').forEach(c=>CITY_PROV[c]='충북');
+const PROV_PREFIX = [['강원','강원'],['경기','경기'],['충청북','충북'],['충북','충북'],['충청남','충남'],['충남','충남'],['서울','서울'],['인천','인천'],['세종','세종'],['대전','대전']];
+function parseRegion(addr){
+  const a=(addr||'').trim(); let province='', city='';
+  const m=a.match(/([가-힣]{1,6}?)(시|군)(?=\s|,|$)/);
+  if(m && CITY_PROV[m[1]]){ city=m[1]; province=CITY_PROV[m[1]]; }
+  else if(m) city=m[1];
+  if(!province) for(const [k,v] of PROV_PREFIX) if(a.startsWith(k)){ province=v; break; }
+  return { province: province||'기타', city: city||'미분류' };
+}
+
+/* ───── 상태 ───── */
+let me=null, profiles=[], businesses=[], visitsByBiz={}, allVisits=[], commentsByBiz={};
+let calMonth=new Date(); calMonth.setDate(1);
+let regionNav={ prov:'전체', city:null };   // 지역 탭 탐색 상태
+let regionFilter={ q:'', status:'전체', agent:'전체', showDropped:false };
+let currentDetailId=null;
+let map=null, markers={}, mapReady=false;
+
+/* ───── 인증 ───── */
+let authMode='login';
+function setAuthMode(m){ authMode=m;
+  $('tabLogin').classList.toggle('on',m==='login'); $('tabSignup').classList.toggle('on',m==='signup');
+  $('nameField').style.display=m==='signup'?'block':'none';
+  $('btnAuth').textContent=m==='login'?'로그인':'회원가입'; $('authErr').textContent=''; }
+function trErr(msg){
+  if(/Invalid login credentials/i.test(msg)) return '이메일 또는 비밀번호가 올바르지 않습니다';
+  if(/already registered/i.test(msg)) return '이미 가입된 이메일입니다';
+  if(/at least 6/i.test(msg)) return '비밀번호는 6자 이상이어야 합니다';
+  if(/confirm/i.test(msg)) return '이메일 인증이 필요합니다';
+  return msg; }
+async function doAuth(){
+  const email=$('aEmail').value.trim(), pw=$('aPw').value;
+  if(!email||!pw){ $('authErr').textContent='이메일과 비밀번호를 입력해 주세요'; return; }
+  $('btnAuth').disabled=true; $('authErr').textContent='';
+  try{
+    if(authMode==='signup'){
+      const name=$('aName').value.trim();
+      if(!name){ $('authErr').textContent='이름을 입력해 주세요'; return; }
+      const { error } = await sb.auth.signUp({ email, password: pw, options:{ data:{ name } } });
+      if(error) throw error;
+    }
+    const { error } = await sb.auth.signInWithPassword({ email, password: pw });
+    if(error) throw error;
+    await enterApp();
+  }catch(e){ $('authErr').textContent=trErr(e.message); }
+  finally{ $('btnAuth').disabled=false; }
+}
+async function doLogout(){ await sb.auth.signOut(); location.reload(); }
+
+async function enterApp(){
+  const { data:{ user } } = await sb.auth.getUser();
+  if(!user) return;
+  for(let i=0;i<3&&!me;i++){
+    const { data } = await sb.from('profiles').select('*').eq('id',user.id).maybeSingle();
+    if(data) me=data; else await new Promise(r=>setTimeout(r,600));
+  }
+  if(!me){ toast('프로필을 불러오지 못했습니다. 새로고침해 주세요.'); return; }
+  $('authScreen').classList.remove('show');
+  $('app').classList.add('show');
+  $('whoami').textContent=`${me.name} (${roleName(me.role)})`;
+  await loadData();
+  subscribeRealtime();
+}
+
+/* ───── 데이터 ───── */
+async function loadData(showToast){
+  const [p,b,v,c]=await Promise.all([
+    sb.from('profiles').select('id,name,role').order('name'),
+    sb.from('businesses').select('*').order('created_at'),
+    sb.from('visits').select('*').order('no'),
+    sb.from('comments').select('*').order('created_at')
+  ]);
+  if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
+  profiles=p.data; businesses=b.data; allVisits=v.data;
+  visitsByBiz={}; v.data.forEach(x=>(visitsByBiz[x.business_id]??=[]).push(x));
+  commentsByBiz={}; c.data.forEach(x=>(commentsByBiz[x.business_id]??=[]).push(x));
+  renderCurrent();
+  const interacting=['vNote','cmtInput','memoBox','fName'].some(id=>$(id)&&$(id)===document.activeElement)
+    || ($('detailSheet').contains(document.activeElement)&&document.activeElement!==document.body);
+  if(currentDetailId && $('detailSheet').classList.contains('open') && !interacting){
+    businesses.some(b2=>b2.id===currentDetailId)?openDetail(currentDetailId):closeDetail();
+  }
+  if(showToast) toast('새로고침했습니다');
+}
+function visitsOf(b){ return visitsByBiz[b.id]||[]; }
+function pool(){ return businesses.filter(b=>b.status==='재고'); }
+function assigned(){ return businesses.filter(b=>b.status!=='재고'); }
+function alive(list){ return list.filter(b=>b.status!=='탈락'); }
+
+let rtTimer=null;
+function scheduleReload(){ clearTimeout(rtTimer); rtTimer=setTimeout(()=>loadData(),600); }
+function subscribeRealtime(){
+  const ch=sb.channel('db-changes');
+  ['businesses','visits','comments','profiles'].forEach(t=>
+    ch.on('postgres_changes',{event:'*',schema:'public',table:t},scheduleReload));
+  ch.subscribe();
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&me) loadData(); });
+
+/* ───── 탭 ───── */
+let curView='viewCal';
+function switchTab(v){
+  curView=v;
+  document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===v));
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.id==='nav-'+v));
+  if(v==='viewMap') ensureMap();
+  renderCurrent();
+}
+function renderCurrent(){
+  if(curView==='viewCal') renderCal();
+  else if(curView==='viewRegion') renderRegion();
+  else if(curView==='viewMap') renderMarkers();
+  else if(curView==='viewAdmin') renderAdmin();
+}
+
+/* ───── 캘린더 ───── */
+function calMove(d){ calMonth.setMonth(calMonth.getMonth()+d); renderCal(); }
+function dstr(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function renderCal(){
+  const y=calMonth.getFullYear(), m=calMonth.getMonth();
+  $('calTitle').textContent=`${y}년 ${m+1}월`;
+  const first=new Date(y,m,1), start=new Date(first); start.setDate(1-first.getDay());
+  const today=todayStr();
+  const byDate={};
+  allVisits.forEach(v=>{
+    const b=businesses.find(x=>x.id===v.business_id); if(!b) return;
+    (byDate[v.visit_date]??=[]).push({type:'visit',b,label:b.name});
+  });
+  alive(assigned()).forEach(b=>{
+    if(b.next_action_date) (byDate[b.next_action_date]??=[]).push({type:'plan',b,label:b.name});
+  });
+  let html='일월화수목금토'.split('').map(d=>`<div class="cal-dow">${d}</div>`).join('');
+  const cur=new Date(start);
+  for(let i=0;i<42;i++){
+    const ds=dstr(cur), inMonth=cur.getMonth()===m;
+    const evs=(byDate[ds]||[]);
+    const shown=evs.slice(0,3).map(e=>`<div class="cal-ev ${e.type==='plan'?'plan':''}">${e.type==='plan'?'★':''}${esc(e.label)}</div>`).join('');
+    const more=evs.length>3?`<div class="cal-ev more">+${evs.length-3}</div>`:'';
+    html+=`<div class="cal-cell ${inMonth?'':'dim'} ${ds===today?'today':''}" onclick="openDay('${ds}')">
+      <div class="d">${cur.getDate()}</div>${shown}${more}</div>`;
+    cur.setDate(cur.getDate()+1);
+  }
+  $('calGrid').innerHTML=html;
+}
+function openDay(ds){
+  const plans=alive(assigned()).filter(b=>b.next_action_date===ds);
+  const vis=allVisits.filter(v=>v.visit_date===ds)
+    .map(v=>({v,b:businesses.find(x=>x.id===v.business_id)})).filter(x=>x.b);
+  $('dayTitle').textContent=ds.slice(5).replace('-','월 ')+'일';
+  $('dayBody').innerHTML=
+    (plans.length?`<div class="section-title"><span>★ 예정 (${plans.length})</span></div>`+
+      plans.map(b=>`<div class="biz-item" onclick="openDetail('${b.id}')">
+        <div class="b-head"><div class="b-name">${esc(b.name)}</div>${stChip(b.status)}</div>
+        <div class="b-sub">${esc(b.city)} · 담당 ${esc(profName(b.assigned_to))}</div></div>`).join(''):'')+
+    (vis.length?`<div class="section-title"><span>방문 기록 (${vis.length})</span></div>`+
+      vis.map(({v,b})=>`<div class="biz-item" onclick="openDetail('${b.id}')">
+        <div class="b-head"><div class="b-name">${esc(b.name)}</div><span class="badge" style="background:${stColor(b.status)}">${v.no}차</span></div>
+        <div class="b-sub">${esc(v.note||'메모 없음')} · ${esc(profName(v.created_by))}</div></div>`).join(''):'')+
+    (!plans.length&&!vis.length?'<div class="muted" style="padding:20px;text-align:center">이 날짜의 일정·방문이 없습니다</div>':'');
+  $('daySheet').classList.add('open');
+}
+function closeSheet(id){ $(id).classList.remove('open'); }
+
+/* ───── 지역 ───── */
+function renderRegion(){
+  const data=isMgr()?businesses:businesses.filter(b=>b.assigned_to===me.id);
+  const view=$('viewRegion');
+  if(regionNav.city){ renderCityView(view,data); return; }
+  // 도 단위 탭 + 시군 목록
+  const provs=['전체',...new Set(data.map(b=>b.province))];
+  const provHtml=provs.map(p=>`<button class="${regionNav.prov===p?'on':''}" onclick="regionNav.prov='${esc(p)}';renderRegion()">${esc(p)}</button>`).join('');
+  const inProv=regionNav.prov==='전체'?data:data.filter(b=>b.province===regionNav.prov);
+  const cities={};
+  inProv.forEach(b=>{ (cities[b.city]??={alive:0,pool:0,total:0});
+    cities[b.city].total++;
+    if(b.status==='재고') cities[b.city].pool++;
+    else if(b.status!=='탈락') cities[b.city].alive++; });
+  const cityHtml=Object.entries(cities).sort((a,c)=>c[1].total-a[1].total).map(([city,n])=>`
+    <div class="city-item" onclick="regionNav.city='${esc(city)}';renderRegion()">
+      <div class="nm">${esc(city)}</div>
+      <span class="muted">진행 ${n.alive}${isMgr()?` · 재고 ${n.pool}`:''}</span>
+      <span style="margin-left:8px;color:var(--gray)">›</span>
+    </div>`).join('');
+  view.innerHTML=`<div class="prov-tabs">${provHtml}</div>
+    <div style="margin-top:10px">${cityHtml||'<div class="muted" style="padding:24px;text-align:center">업체가 없습니다</div>'}</div>`;
+}
+function renderCityView(view,data){
+  const city=regionNav.city;
+  const inCity=data.filter(b=>b.city===city);
+  const cnt=s=>inCity.filter(b=>b.status===s).length;
+  const activeCnt=alive(inCity.filter(b=>b.status!=='재고')).length;
+  const stats=['배분됨','연락중','미팅예정','미팅완료','계약','보류'].map(s=>
+    `<div class="stat-box" style="border-top:3px solid ${stColor(s)}"><b>${cnt(s)}</b><span>${s}</span></div>`).join('');
+  const agents=[...new Set(inCity.map(b=>b.assigned_to).filter(Boolean))];
+  let list=inCity.filter(b=>b.status!=='재고');
+  if(!regionFilter.showDropped) list=list.filter(b=>b.status!=='탈락');
+  if(regionFilter.status!=='전체') list=list.filter(b=>b.status===regionFilter.status);
+  if(regionFilter.agent!=='전체') list=list.filter(b=>b.assigned_to===regionFilter.agent);
+  const q=regionFilter.q.toLowerCase();
+  if(q) list=list.filter(b=>[b.name,b.industry,b.memo,b.owner_name,b.phone].some(x=>(x||'').toLowerCase().includes(q)));
+  list.sort((a,c)=>(c.assigned_at||'').localeCompare(a.assigned_at||''));
+  view.innerHTML=`
+    <span class="backlink" onclick="regionNav.city=null;renderRegion()">‹ ${esc(regionNav.prov)} 지역 목록</span>
+    <div class="card"><h3>${esc(city)} · 진행 ${activeCnt}곳${isMgr()?` · 재고 ${cnt('재고')}곳 · 탈락 ${cnt('탈락')}곳`:''}</h3>
+      <div class="stat-chips">${stats}</div></div>
+    <div class="filters">
+      <input placeholder="업체명·업종·메모 검색" value="${esc(regionFilter.q)}" oninput="regionFilter.q=this.value;renderRegion()">
+      <select onchange="regionFilter.status=this.value;renderRegion()">
+        <option>전체</option>${ACTIVE_ORDER.concat('탈락').map(s=>`<option ${regionFilter.status===s?'selected':''}>${s}</option>`).join('')}</select>
+      ${isMgr()?`<select onchange="regionFilter.agent=this.value;renderRegion()">
+        <option value="전체">담당자</option>${agents.map(a=>`<option value="${a}" ${regionFilter.agent===a?'selected':''}>${esc(profName(a))}</option>`).join('')}</select>`:''}
+    </div>
+    <label class="muted" style="display:block;padding:8px 14px">
+      <input type="checkbox" ${regionFilter.showDropped?'checked':''} onchange="regionFilter.showDropped=this.checked;renderRegion()"> 탈락 업체 포함</label>
+    <div>${list.map(bizItemHtml).join('')||'<div class="muted" style="padding:24px;text-align:center">표시할 업체가 없습니다</div>'}</div>`;
+}
+function bizItemHtml(b){
+  const vs=visitsOf(b);
+  return `<div class="biz-item" onclick="openDetail('${b.id}')">
+    <div class="b-head"><div class="b-name">${esc(b.name)}</div>${stChip(b.status)}</div>
+    <div class="b-sub">${esc(b.industry||'-')} · ${esc(b.owner_name||'-')} · ${esc(b.phone||'-')}</div>
+    <div class="b-sub">담당 ${esc(profName(b.assigned_to))} · 방문 ${vs.length}회${b.next_action_date?` · 다음 일정 ${b.next_action_date}`:''}</div>
+  </div>`;
+}
+
+/* ───── 지도 ───── */
+function ensureMap(){
+  if(mapReady||typeof kakao==='undefined') { if(mapReady){ map.relayout(); renderMarkers(); } return; }
+  map=new kakao.maps.Map($('mapBox'),{ center:new kakao.maps.LatLng(37.3422,127.9202), level:9 });
+  map.addControl(new kakao.maps.ZoomControl(), kakao.maps.ControlPosition.BOTTOMRIGHT);
+  mapReady=true;
+  renderMarkers();
+}
+function renderMarkers(){
+  if(!mapReady) return;
+  Object.values(markers).forEach(m=>m.setMap(null)); markers={};
+  const data=isMgr()?businesses:businesses.filter(b=>b.assigned_to===me.id);
+  alive(data.filter(b=>b.status!=='재고')).forEach(b=>{
+    if(b.lat==null||b.lng==null) return;
+    const el=document.createElement('div');
+    el.className='num-marker'; el.style.background=stColor(b.status);
+    el.textContent=visitsOf(b).length; el.title=b.name;
+    el.onclick=()=>openDetail(b.id);
+    const ov=new kakao.maps.CustomOverlay({ position:new kakao.maps.LatLng(b.lat,b.lng),
+      content:el, xAnchor:.5, yAnchor:.5, clickable:true });
+    ov.setMap(map); markers[b.id]=ov;
+  });
+}
+
+/* ───── 업체 상세 ───── */
+function canTouch(b){ return isMgr()||b.assigned_to===me.id; }
+function openDetail(id){
+  const b=businesses.find(x=>x.id===id); if(!b) return;
+  currentDetailId=id;
+  const vs=visitsOf(b), cs=commentsByBiz[id]||[];
+  const tl=[...vs.map(v=>({t:'visit',date:v.visit_date,at:v.created_at,who:v.created_by,no:v.no,text:v.note,id:v.id})),
+            ...cs.map(c=>({t:'cmt',date:c.created_at.slice(0,10),at:c.created_at,who:c.created_by,text:c.text,id:c.id}))]
+    .sort((a,c)=>(c.at||'').localeCompare(a.at||''));
+  const touch=canTouch(b);
+  $('dtTitle').textContent=b.name;
+  $('dtBody').innerHTML=`
+    <div class="stat-chips" style="margin-bottom:10px">${Object.keys(STATUSES).map(s=>
+      `<button class="st-chip" style="cursor:pointer;${b.status===s?`background:${stColor(s)};color:#fff;`:''}color:${b.status===s?'#fff':stColor(s)};border-color:${stColor(s)}"
+        ${touch?`onclick="changeStatus('${b.id}','${s}')"`:''}>${s}</button>`).join('')}</div>
+    <div class="info-row"><div class="k">업종</div><div class="v">${esc(b.industry||'-')}</div></div>
+    <div class="info-row"><div class="k">대표자</div><div class="v">${esc(b.owner_name||'-')}</div></div>
+    <div class="info-row"><div class="k">사업자번호</div><div class="v">${esc(b.biz_no||'-')}</div></div>
+    <div class="info-row"><div class="k">전화번호</div><div class="v">${b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'-'}</div></div>
+    <div class="info-row"><div class="k">주소</div><div class="v">${esc(b.addr||'-')} <span class="muted">(${esc(b.province)} ${esc(b.city)})</span></div></div>
+    <div class="info-row"><div class="k">담당</div><div class="v">${esc(profName(b.assigned_to))} · 배분 ${esc((b.assigned_at||'').slice(0,10)||'-')}</div></div>
+    <div class="info-row"><div class="k">다음 일정</div><div class="v">${touch
+      ?`<input id="dtNext" type="date" value="${esc(b.next_action_date)}" onchange="saveNext('${b.id}')" style="padding:4px 8px;border:1px solid var(--border);border-radius:8px">`
+      :esc(b.next_action_date||'-')}</div></div>
+    ${isMgr()?`<div class="btn-row"><button class="btn cancel small" onclick="doReturnPool('${b.id}')">↩ 재고로 회수</button></div>`:''}
+
+    <div class="section-title"><span>📝 메모 (담당자용 · 대표 성향, 위치 등)</span></div>
+    ${touch?`<div class="field"><textarea id="memoBox">${esc(b.memo)}</textarea>
+      <button class="btn cancel small" style="margin-top:6px" onclick="saveMemo('${b.id}')">메모 저장</button></div>`
+      :`<div class="tl-item">${esc(b.memo)||'<span class="muted">메모 없음</span>'}</div>`}
+
+    <div class="section-title"><span>🕘 타임라인 (${tl.length})</span>
+      ${touch?`<button class="btn save small" onclick="openVisitForm('${b.id}')">＋ 방문 기록</button>`:''}</div>
+    <div id="visitFormSlot"></div>
+    <div id="cmtRow"><input id="cmtInput" placeholder="댓글 남기기 (팀 공유 피드백)">
+      <button class="btn save small" onclick="addComment('${b.id}')">등록</button></div>
+    ${tl.map(e=>e.t==='visit'
+      ?`<div class="tl-item visit"><div class="tl-head"><b>${e.no}차 방문</b><span>${esc(e.date)}</span><span>${esc(profName(e.who))}</span></div>
+         <div class="tl-text">${esc(e.text)||'<span class="muted">메모 없음</span>'}</div></div>`
+      :`<div class="tl-item"><div class="tl-head"><b>💬 ${esc(profName(e.who))}</b><span>${esc(e.date)}</span></div>
+         <div class="tl-text">${esc(e.text)}</div></div>`).join('')||'<div class="muted">아직 기록이 없습니다</div>'}`;
+  $('detailSheet').classList.add('open');
+}
+function closeDetail(){ $('detailSheet').classList.remove('open'); currentDetailId=null; }
+
+async function changeStatus(id,s){
+  const b=businesses.find(x=>x.id===id);
+  if(s==='탈락'&&!confirm(`'${b.name}' 업체를 버리기(탈락) 처리할까요?\n목록·캘린더·지도에서 숨겨집니다. (기록은 보존)`)) return;
+  const next=$('dtNext')?($('dtNext').value||null):b.next_action_date;
+  const { error }=await sb.rpc('set_status',{ biz_id:id, new_status:s, next_date:next });
+  if(error){ toast('변경 실패: '+error.message); return; }
+  b.status=s; b.next_action_date=next;
+  renderCurrent(); openDetail(id); toast(`상태를 '${s}'(으)로 변경했습니다`);
+}
+async function saveNext(id){
+  const b=businesses.find(x=>x.id===id);
+  const next=$('dtNext').value||null;
+  const { error }=await sb.rpc('set_status',{ biz_id:id, new_status:b.status==='재고'?'배분됨':b.status, next_date:next });
+  if(error){ toast('저장 실패: '+error.message); return; }
+  b.next_action_date=next; renderCurrent(); toast('다음 일정 저장');
+}
+async function saveMemo(id){
+  const { error }=await sb.rpc('set_memo',{ biz_id:id, new_memo:$('memoBox').value });
+  if(error){ toast('저장 실패: '+error.message); return; }
+  businesses.find(x=>x.id===id).memo=$('memoBox').value;
+  toast('메모를 저장했습니다');
+}
+async function addComment(id){
+  const text=$('cmtInput').value.trim(); if(!text) return;
+  const { data,error }=await sb.from('comments').insert({ business_id:id, text, created_by:me.id }).select().single();
+  if(error){ toast('등록 실패: '+error.message); return; }
+  (commentsByBiz[id]??=[]).push(data);
+  openDetail(id); toast('댓글을 남겼습니다');
+}
+function openVisitForm(id){
+  const b=businesses.find(x=>x.id===id);
+  const nextNo=visitsOf(b).reduce((m,v)=>Math.max(m,v.no),0)+1;
+  $('visitFormSlot').innerHTML=`<div class="tl-item visit">
+    <div class="field"><label>${nextNo}차 방문일</label><input id="vDate" type="date" value="${todayStr()}"></div>
+    <div class="field"><label>내용</label><textarea id="vNote" placeholder="미팅 내용, 반응, 다음 액션"></textarea></div>
+    <div class="btn-row"><button class="btn cancel small" style="flex:1" onclick="openDetail('${id}')">취소</button>
+      <button class="btn save small" style="flex:1" onclick="addVisit('${id}',${nextNo})">저장</button></div></div>`;
+  $('vNote').focus();
+}
+async function addVisit(id,no){
+  const { data,error }=await sb.from('visits').insert({ business_id:id, no,
+    visit_date:$('vDate').value||todayStr(), note:$('vNote').value.trim(), created_by:me.id }).select().single();
+  if(error){ toast('저장 실패: '+error.message); return; }
+  (visitsByBiz[id]??=[]).push(data); allVisits.push(data);
+  renderCurrent(); openDetail(id); toast('방문 기록 저장');
+}
+async function doReturnPool(id){
+  const b=businesses.find(x=>x.id===id);
+  if(!confirm(`'${b.name}' 업체를 배분 취소하고 재고로 되돌릴까요?`)) return;
+  const { error }=await sb.rpc('return_to_pool',{ biz_id:id });
+  if(error){ toast('실패: '+error.message); return; }
+  Object.assign(b,{ status:'재고', assigned_to:null, assigned_at:null, next_action_date:null });
+  closeDetail(); renderCurrent(); toast('재고로 회수했습니다');
+}
+
+/* ───── 관리 탭 ───── */
+function renderAdmin(){
+  const v=$('viewAdmin');
+  const agentsAll=profiles.filter(p=>p.role!=='master');
+  const weekAgo=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
+  const today=todayStr();
+
+  // 재고 현황 (지역별)
+  const stock={};
+  pool().forEach(b=>stock[b.city]=(stock[b.city]||0)+1);
+  const stockRows=Object.entries(stock).sort((a,c)=>c[1]-a[1]).map(([city,n])=>
+    `<div class="dash-row"><div class="nm">${esc(city)}</div><div class="${n<10?'low':''}">${n}개${n<10?' ⚠':''}</div></div>`).join('');
+
+  // 담당자별 현황
+  const agentRows=agentsAll.map(p=>{
+    const mine=alive(businesses.filter(b=>b.assigned_to===p.id&&b.status!=='재고'));
+    const week=allVisits.filter(x=>x.created_by===p.id&&x.visit_date>=weekAgo).length;
+    const due=mine.filter(b=>b.next_action_date&&b.next_action_date<=today).length;
+    const deal=mine.filter(b=>b.status==='계약').length;
+    return `<div class="dash-row"><div class="nm">${esc(p.name)} <span class="muted">${roleName(p.role)}</span></div>
+      <div class="st">보유 <b>${mine.length}</b> · 주간방문 <b>${week}</b> · 오늘할일 <b>${due}</b> · 계약 <b>${deal}</b></div>
+      ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
+  }).join('');
+
+  v.innerHTML=`
+    ${isMgr()?`
+    <div class="card"><h3>📦 디비 배분</h3>
+      <div class="field"><label>받을 사람</label><select id="asAgent">
+        ${agentsAll.map(p=>`<option value="${p.id}">${esc(p.name)} (${roleName(p.role)})</option>`).join('')}</select></div>
+      <div class="field"><label>지역 (재고)</label><select id="asCity">
+        ${Object.entries(stock).sort((a,c)=>c[1]-a[1]).map(([city,n])=>`<option value="${esc(city)}">${esc(city)} (재고 ${n})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
+      <div class="field"><label>개수</label><input id="asCnt" type="number" value="6" min="1" max="50" inputmode="numeric"></div>
+      <button class="btn save" style="width:100%" onclick="doAssign()">배분하기</button>
+      <div class="muted" style="margin-top:8px">선택한 지역의 재고에서 오래된 순으로 자동 배분됩니다.</div>
+    </div>
+    <div class="card"><h3>📦 지역별 재고 (${pool().length}개)</h3>
+      ${stockRows||'<div class="muted">재고가 없습니다. 총괄에게 디비를 요청하세요.</div>'}</div>`:''}
+    ${isMaster()?`
+    <div class="card"><h3>⬆ DB 업로드 (총괄)</h3>
+      <button class="btn save" style="width:100%" onclick="document.getElementById('uploadSheet').classList.add('open')">업로드 열기</button></div>`:''}
+    ${isMgr()?`<div class="card"><h3>👥 담당자별 현황</h3>${agentRows||'<div class="muted">팀원이 없습니다</div>'}</div>`:''}
+    <div class="card">
+      <div class="dash-row"><div class="nm">${esc(me.name)}</div><div class="st">${roleName(me.role)}</div></div>
+      <button class="btn cancel" style="width:100%;margin-top:8px" onclick="doLogout()">로그아웃</button>
+    </div>`;
+}
+async function doAssign(){
+  const agent=$('asAgent').value, city=$('asCity').value, cnt=parseInt($('asCnt').value||'0',10);
+  if(!agent||!city){ toast('받을 사람과 지역을 선택해 주세요'); return; }
+  if(!(cnt>=1&&cnt<=50)){ toast('개수는 1~50 사이로 입력해 주세요'); return; }
+  const { data,error }=await sb.rpc('assign_from_pool',{ target_agent:agent, target_city:city, cnt });
+  if(error){ toast('배분 실패: '+error.message); return; }
+  await loadData();
+  switchTab('viewAdmin');
+  toast(`${profName(agent)}님에게 ${city} ${data}건을 배분했습니다`+(data<cnt?` (재고 부족: ${cnt-data}건 미달)`:''));
+}
+async function resetPw(id,name){
+  const pw=prompt(`'${name}'님의 새 비밀번호 (6자 이상)`);
+  if(pw===null) return;
+  if(pw.length<6){ toast('비밀번호는 6자 이상이어야 합니다'); return; }
+  const { error }=await sb.rpc('reset_staff_password',{ target_id:id, new_password:pw });
+  toast(error?'재설정 실패: '+error.message:`${name}님의 비밀번호가 변경되었습니다`);
+}
+
+/* ───── 업로드 (총괄) ───── */
+function readCsv(input){
+  const f=input.files[0]; if(!f) return;
+  const r=new FileReader(); r.onload=()=>{ $('upText').value=r.result; }; r.readAsText(f);
+  input.value='';
+}
+function parseRows(text){
+  return text.split(/\r?\n/).map(line=>{
+    const c=(line.includes('\t')?line.split('\t'):line.split(',')).map(x=>x.trim());
+    let bizNo=c[4]||'';
+    if(/^\d{10}$/.test(bizNo)) bizNo=`${bizNo.slice(0,3)}-${bizNo.slice(3,5)}-${bizNo.slice(5)}`;
+    return { name:c[0]||'', owner_name:c[1]||'', phone:c[2]||'', addr:c[3]||'', biz_no:bizNo, industry:c[5]||'' };
+  }).filter(r=>r.name&&!/^업체\s*명$/.test(r.name));
+}
+let uploading=false;
+async function doUpload(){
+  if(uploading) return;
+  const rows=parseRows($('upText').value);
+  if(!rows.length){ toast('붙여넣은 내용에서 업체를 찾지 못했습니다'); return; }
+  if(!confirm(`업체 ${rows.length}곳을 재고로 업로드할까요?`)) return;
+  uploading=true; $('btnUpload').disabled=true;
+  const payload=rows.map(r=>{ const reg=parseRegion(r.addr);
+    return { ...r, province:reg.province, city:reg.city, status:'재고', created_by:me.id }; });
+  const inserted=[];
+  try{
+    for(let i=0;i<payload.length;i+=200){
+      const { data,error }=await sb.from('businesses').insert(payload.slice(i,i+200)).select();
+      if(error) throw error;
+      inserted.push(...data);
+    }
+  }catch(e){ toast('업로드 실패: '+e.message); uploading=false; $('btnUpload').disabled=false; return; }
+  businesses.push(...inserted);
+  $('upText').value='';
+  // 좌표 변환 (카카오)
+  let ok=0,fail=0;
+  const targets=inserted.filter(b=>b.addr);
+  if(typeof kakao!=='undefined'&&kakao.maps?.services){
+    const geocoder=new kakao.maps.services.Geocoder();
+    const geocodeAddr=addr=>new Promise(res=>geocoder.addressSearch(addr,(d,s)=>
+      res(s===kakao.maps.services.Status.OK&&d.length?{lat:+d[0].y,lng:+d[0].x}:null)));
+    for(let i=0;i<targets.length;i++){
+      $('upProgress').textContent=`위치 변환 중… ${i+1}/${targets.length} (실패 ${fail})`;
+      try{
+        const pt=await geocodeAddr(targets[i].addr);
+        if(pt){ await sb.from('businesses').update(pt).eq('id',targets[i].id); Object.assign(targets[i],pt); ok++; }
+        else fail++;
+      }catch{ fail++; }
+      await new Promise(r=>setTimeout(r,120));
+    }
+  }
+  $('upProgress').textContent=`완료: ${inserted.length}곳 재고 등록 · 좌표 변환 ${ok}건 성공${fail?`, ${fail}건 실패`:''}`;
+  uploading=false; $('btnUpload').disabled=false;
+  renderCurrent(); toast('업로드가 끝났습니다');
+}
+
+/* ───── 토스트 / 시작 ───── */
+let toastTimer;
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block';
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.style.display='none',2600); }
+
+function loadKakaoSdk(){
+  return new Promise((res,rej)=>{
+    const s=document.createElement('script');
+    s.src='https://dapi.kakao.com/v2/maps/sdk.js?appkey='+KAKAO_JS_KEY+'&libraries=services&autoload=false';
+    s.onload=()=>kakao.maps.load(res); s.onerror=rej;
+    document.head.appendChild(s);
+  });
+}
+(async function init(){
+  if(!configured){ $('setupScreen').classList.add('show'); return; }
+  try{ await loadKakaoSdk(); }catch{ /* 지도 없이도 나머지는 동작 */ }
+  const { data:{ session } }=await sb.auth.getSession();
+  if(session) await enterApp();
+  else $('authScreen').classList.add('show');
+})();
+</script>
+</body>
+</html>

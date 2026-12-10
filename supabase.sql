@@ -1,0 +1,197 @@
+-- 지역별 미팅 업체 현황판 (원주 이석현 지점): Supabase 스키마 + 권한(RLS)
+-- Supabase 대시보드 > SQL Editor 에 전체를 붙여넣고 Run.
+
+-- ── 계정 프로필 (총괄 master / 지점장 manager / 팀장 agent) ──
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  name text not null,
+  role text not null default 'agent' check (role in ('master','manager','agent')),
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.is_master()
+returns boolean language sql stable security definer set search_path = public as
+$$ select exists (select 1 from profiles where id = auth.uid() and role = 'master') $$;
+
+-- 관리자(총괄+지점장) 여부
+create or replace function public.is_mgr()
+returns boolean language sql stable security definer set search_path = public as
+$$ select exists (select 1 from profiles where id = auth.uid() and role in ('master','manager')) $$;
+
+alter table public.profiles enable row level security;
+create policy "profiles_select" on public.profiles for select to authenticated using (true);
+create policy "profiles_update_master" on public.profiles for update to authenticated using (public.is_master());
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)));
+  return new;
+end $$;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- ── 업체 ──────────────────────────────────────────────
+-- status '재고' = 아직 배분 안 된 디비 풀(팀장에게 안 보임)
+create table public.businesses (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  industry text not null default '',          -- 업종
+  owner_name text not null default '',
+  biz_no text not null default '',
+  phone text not null default '',
+  addr text not null default '',
+  province text not null default '기타',       -- 강원/경기/충북/...
+  city text not null default '미분류',          -- 원주/춘천/이천/...
+  lat double precision,
+  lng double precision,
+  status text not null default '재고'
+    check (status in ('재고','배분됨','연락중','미팅예정','미팅완료','계약','보류','탈락')),
+  assigned_to uuid references public.profiles(id) on delete set null,
+  assigned_at timestamptz,
+  next_action_date date,                      -- 미팅/다음 액션 예정일 (캘린더 표시)
+  memo text not null default '',              -- 담당자 메모 (대표 성향, 위치 등)
+  created_by uuid not null default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+create index businesses_city_idx on public.businesses (city, status);
+create index businesses_assigned_idx on public.businesses (assigned_to);
+
+alter table public.businesses enable row level security;
+-- 조회: 총괄/지점장 전체(재고 포함), 팀장은 본인 배분분만
+create policy "biz_select" on public.businesses for select to authenticated
+  using (public.is_mgr() or assigned_to = auth.uid());
+-- 등록(업로드/개별추가): 총괄/지점장
+create policy "biz_insert" on public.businesses for insert to authenticated
+  with check (public.is_mgr());
+-- 직접 수정/삭제: 총괄만 (상태·메모 변경은 아래 RPC로)
+create policy "biz_update_master" on public.businesses for update to authenticated using (public.is_master());
+create policy "biz_delete_master" on public.businesses for delete to authenticated using (public.is_master());
+
+-- ── 방문 기록 ────────────────────────────────────────
+create table public.visits (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  no int not null,
+  visit_date date not null default current_date,
+  note text not null default '',
+  created_by uuid not null default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+alter table public.visits enable row level security;
+create policy "visit_select" on public.visits for select to authenticated
+  using (exists (select 1 from public.businesses b where b.id = business_id));
+create policy "visit_insert" on public.visits for insert to authenticated
+  with check (created_by = auth.uid()
+              and exists (select 1 from public.businesses b where b.id = business_id));
+create policy "visit_update" on public.visits for update to authenticated
+  using (public.is_master() or created_by = auth.uid());
+create policy "visit_delete" on public.visits for delete to authenticated
+  using (public.is_master() or created_by = auth.uid());
+
+-- ── 댓글 (팀 피드백, 누구나 작성·삭제는 총괄만) ──────
+create table public.comments (
+  id uuid primary key default gen_random_uuid(),
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  text text not null,
+  created_by uuid not null default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+alter table public.comments enable row level security;
+create policy "comment_select" on public.comments for select to authenticated
+  using (exists (select 1 from public.businesses b where b.id = business_id));
+create policy "comment_insert" on public.comments for insert to authenticated
+  with check (created_by = auth.uid()
+              and exists (select 1 from public.businesses b where b.id = business_id));
+create policy "comment_delete_master" on public.comments for delete to authenticated
+  using (public.is_master());
+
+-- ── RPC: 디비 풀에서 자동 배분 (지점장이 지역·개수 선택) ──
+create or replace function public.assign_from_pool(target_agent uuid, target_city text, cnt int)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.is_mgr() then raise exception '권한이 없습니다'; end if;
+  if cnt < 1 or cnt > 50 then raise exception '배분 개수는 1~50개입니다'; end if;
+  with picked as (
+    select id from businesses
+    where status = '재고' and assigned_to is null and city = target_city
+    order by created_at
+    limit cnt
+    for update skip locked
+  )
+  update businesses b
+     set assigned_to = target_agent, status = '배분됨', assigned_at = now()
+    from picked where b.id = picked.id;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- ── RPC: 배분 회수 (재고로 되돌리기) ──
+create or replace function public.return_to_pool(biz_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_mgr() then raise exception '권한이 없습니다'; end if;
+  update businesses set assigned_to = null, assigned_at = null, status = '재고',
+                        next_action_date = null
+   where id = biz_id;
+end $$;
+
+-- ── RPC: 상태·예정일 변경 (담당 팀장 + 관리자) ──
+create or replace function public.set_status(biz_id uuid, new_status text, next_date date)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from businesses b where b.id = biz_id
+                 and (public.is_mgr() or b.assigned_to = auth.uid())) then
+    raise exception '권한이 없습니다';
+  end if;
+  if new_status is null or new_status not in ('배분됨','연락중','미팅예정','미팅완료','계약','보류','탈락') then
+    raise exception '잘못된 상태입니다';
+  end if;
+  update businesses set status = new_status, next_action_date = next_date where id = biz_id;
+end $$;
+
+-- ── RPC: 메모 수정 (담당 팀장 + 관리자) ──
+create or replace function public.set_memo(biz_id uuid, new_memo text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from businesses b where b.id = biz_id
+                 and (public.is_mgr() or b.assigned_to = auth.uid())) then
+    raise exception '권한이 없습니다';
+  end if;
+  update businesses set memo = coalesce(new_memo, '') where id = biz_id;
+end $$;
+
+-- ── RPC: 총괄의 비밀번호 재설정 ──
+create or replace function public.reset_staff_password(target_id uuid, new_password text)
+returns void language plpgsql security definer set search_path = public, extensions, auth as $$
+begin
+  if not public.is_master() then raise exception '총괄만 사용할 수 있습니다'; end if;
+  if length(new_password) < 6 then raise exception '비밀번호는 6자 이상이어야 합니다'; end if;
+  update auth.users
+     set encrypted_password = extensions.crypt(new_password, extensions.gen_salt('bf'))
+   where id = target_id;
+end $$;
+
+-- ── 실시간 반영 ──
+do $$ begin
+  alter publication supabase_realtime add table public.businesses;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.visits;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.comments;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;
+
+-- ── 마지막: 역할 지정 (해당 이메일로 먼저 회원가입한 뒤 실행) ──
+update public.profiles set role = 'master'
+where id = (select id from auth.users where email = 'seowol1002@naver.com');
+-- 지점장(이석현) 이메일로 바꿔서 실행:
+-- update public.profiles set role = 'manager'
+-- where id = (select id from auth.users where email = '지점장이메일@example.com');
