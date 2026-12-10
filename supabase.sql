@@ -1,6 +1,11 @@
 -- 지역별 미팅 업체 현황판 (원주 이석현 지점): Supabase 스키마 + 권한(RLS)
 -- Supabase 대시보드 > SQL Editor 에 전체를 붙여넣고 Run.
 
+-- ── 테이블 접근 권한: 로그인 사용자만 (비로그인 anon은 접근 불가) ──
+grant usage on schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant execute on functions to authenticated;
+
 -- ── 계정 프로필 (총괄 master / 지점장 manager / 팀장 agent) ──
 create table public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
