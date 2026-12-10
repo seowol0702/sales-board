@@ -166,29 +166,20 @@
     6% { opacity: .9; }
     100% { transform: translateY(105vh) translateX(36px) rotate(300deg); opacity: .5; }
   }
-  /* 그림판 감성 전광판 */
-  #xmasBanner { overflow: hidden; flex-shrink: 0;
-    background: repeating-linear-gradient(45deg, #d42426 0 14px, #1a7a1a 14px 28px);
-    border-bottom: 3px dashed #ffd400; }
-  .xmas-track { display: inline-block; white-space: nowrap; padding: 4px 0;
-    font-family: 'Gungsuh','궁서체','궁서',serif; font-weight: bold; font-size: 14.5px;
-    color: #fff; text-shadow: 1px 1px 0 #000, 2px 2px 0 #ff2bd6;
-    animation: marq 16s linear infinite, hueSpin 2.5s linear infinite; }
-  @keyframes marq { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-  @keyframes hueSpin { to { filter: hue-rotate(360deg); } }
-  /* 깜빡이 조명 */
-  #xmasLights { text-align: center; line-height: 0; background: #14532d; flex-shrink: 0; padding: 2px 0 3px; }
-  #xmasLights span { display: inline-block; width: 9px; height: 9px; margin: 0 4px; border-radius: 1px;
-    image-rendering: pixelated; animation: blinkC 0.8s steps(1) infinite; }
-  @keyframes blinkC { 0%,49% { opacity: 1; } 50%,100% { opacity: .12; } }
+  /* 몽글몽글 조명 (은은하게 숨쉬듯) */
+  #xmasLights { text-align: center; line-height: 0; background: #14532d; flex-shrink: 0; padding: 3px 0 4px; }
+  #xmasLights span { display: inline-block; width: 7px; height: 7px; margin: 0 5px; border-radius: 50%;
+    animation: glowC 2.4s ease-in-out infinite; }
+  @keyframes glowC { 0%,100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
   /* 바닥 픽셀 트리숲 */
   #treeRow { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
     display: flex; justify-content: space-around; align-items: flex-end;
-    pointer-events: none; z-index: 5; }
-  #treeRow svg { image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #00000033); }
-  .px-merry { text-align: center; font-family: 'Gungsuh','궁서체','궁서',serif; font-weight: bold;
-    font-size: 17px; color: #ff1111; margin: 6px 0 10px; letter-spacing: 1px;
-    text-shadow: 2px 2px 0 #ffe600; animation: blinkC 0.7s steps(1) infinite; }
+    pointer-events: none; z-index: 5; opacity: .92; }
+  #treeRow svg { image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #00000022); }
+  .px-merry { text-align: center; font-weight: 800; font-size: 16px; color: #d6336c;
+    margin: 6px 0 10px; letter-spacing: 1px;
+    animation: bob 2.2s ease-in-out infinite; }
+  @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
   .px-trees { text-align: center; line-height: 0; }
 </style>
 </head>
@@ -939,54 +930,52 @@ async function doUpload(){
 }
 
 /* ───── 🎄 12월 한정 크리스마스 장식 ───── */
-// 그림판으로 대충 그린 듯한 픽셀 트리 (매번 조금씩 삐뚤빼뚤)
+// 귀여운 픽셀 트리 (파스텔 장식 + 눈 살짝 쌓임)
 function pixelTree(w){
-  const G=['#17731a','#2ea043','#0c5a12','#45d148'];
-  const ORN=['#ff2bd6','#00e5ff','#ffe600','#ff1111'];
+  const G=['#2ea043','#3cb552','#27913c'];
+  const ORN=['#ffb3de','#9be8ff','#ffe88a','#ffb0a3'];
   let r='';
   for(let y=0;y<11;y++){
-    const half=Math.floor(y*0.55)+1+(Math.random()<0.3?1:0);
+    const half=Math.floor(y*0.55)+1;
     for(let x=6-half;x<=6+half;x++){
-      if(x<0||x>12||Math.random()<0.13) continue;  // 빠진 픽셀 = 대충 그린 맛
+      if(x<0||x>12) continue;
       r+=`<rect x="${x}" y="${y+3}" width="1" height="1" fill="${G[Math.random()*G.length|0]}"/>`;
     }
+    // 가장자리에 눈 살짝
+    if(Math.random()<0.6) r+=`<rect x="${6-half}" y="${y+3}" width="1" height="1" fill="#f3f9ff"/>`;
+    if(Math.random()<0.4) r+=`<rect x="${6+half}" y="${y+3}" width="1" height="1" fill="#f3f9ff"/>`;
   }
-  for(let i=0;i<6;i++) r+=`<rect x="${3+Math.random()*7|0}" y="${6+Math.random()*7|0}" width="1" height="1" fill="${ORN[i%4]}"/>`;
-  r+='<rect x="6" y="1" width="1" height="1" fill="#ffd400"/><rect x="5" y="2" width="3" height="1" fill="#ffd400"/><rect x="7" y="0" width="1" height="1" fill="#ffd400"/>';
-  r+=`<rect x="${5+(Math.random()<0.5?1:0)}" y="14" width="2" height="2" fill="#8b4513"/>`;
+  for(let i=0;i<5;i++) r+=`<rect x="${4+Math.random()*5|0}" y="${6+Math.random()*7|0}" width="1" height="1" fill="${ORN[i%4]}"/>`;
+  r+='<rect x="6" y="0" width="1" height="1" fill="#ffd94d"/><rect x="5" y="1" width="3" height="1" fill="#ffd94d"/><rect x="6" y="2" width="1" height="1" fill="#ffd94d"/>';
+  r+='<rect x="5.5" y="14" width="2" height="2" fill="#9c6b3f"/>';
   return `<svg viewBox="0 0 13 16" width="${w}" height="${Math.round(w*16/13)}">${r}</svg>`;
 }
 (function festive(){
   if(new Date().getMonth()!==11) return;   // 12월에만, 1월부터 자동 해제
   document.body.classList.add('festive');
-  $('hdTitle').textContent='🎄 미팅 업체 현황판 🎄';
-  // 궁서체 무지개 전광판 + 깜빡이 조명 (헤더 아래)
-  const banner=document.createElement('div');
-  banner.id='xmasBanner';
-  banner.innerHTML='<div class="xmas-track">'+
-    '🎄 와~~ 크리스마스다!!! ☆ MERRY CHRISTMAS ☆ 메리크리스마스~!! ◆ 올해도 영업왕은 누구?! ◆ 산타도 디비 돌린다 🎅 '.repeat(4)+'</div>';
+  $('hdTitle').textContent='🎄 미팅 업체 현황판 ⛄';
+  // 은은한 조명 한 줄 (헤더 아래)
   const lights=document.createElement('div');
   lights.id='xmasLights';
-  const LC=['#ff1111','#ffe600','#00e5ff','#45d148','#ff2bd6'];
-  lights.innerHTML=Array.from({length:22},(_,i)=>
-    `<span style="background:${LC[i%5]};animation-delay:${(i%4)*0.2}s"></span>`).join('');
-  const hd=document.querySelector('#app header');
-  hd.after(lights); hd.after(banner);
+  const LC=['#ff8fa3','#ffe08a','#9be8ff','#8be79b','#e6b3ff'];
+  lights.innerHTML=Array.from({length:20},(_,i)=>
+    `<span style="background:${LC[i%5]};animation-delay:${(i%5)*0.45}s"></span>`).join('');
+  document.querySelector('#app header').after(lights);
   // 바닥 픽셀 트리숲
   const row=document.createElement('div');
   row.id='treeRow';
-  for(let i=0;i<7;i++){
+  for(let i=0;i<6;i++){
     const d=document.createElement('div');
-    d.innerHTML=pixelTree(22+(Math.random()*26|0));
+    d.innerHTML=pixelTree(20+(Math.random()*22|0));
     row.appendChild(d);
   }
   document.body.appendChild(row);
-  // 로그인 화면: 그림판 트리 3그루 + 깜빡이 문구
+  // 로그인 화면: 픽셀 트리 3그루 + 몽글 문구
   const ac=document.querySelector('#authScreen .auth-card');
   if(ac){
     const deco=document.createElement('div');
-    deco.innerHTML=`<div class="px-trees">${pixelTree(52)}${pixelTree(72)}${pixelTree(46)}</div>
-      <div class="px-merry">☆와!! 크리스마스다!!☆</div>`;
+    deco.innerHTML=`<div class="px-trees">${pixelTree(46)}${pixelTree(64)}${pixelTree(40)}</div>
+      <div class="px-merry">⛄ 메리 크리스마스 🎄</div>`;
     ac.prepend(deco);
   }
   const flakes=['❄','❅','❆','🎄','✦'];
