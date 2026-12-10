@@ -381,9 +381,10 @@ async function loadData(showToast){
   ]);
   if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
   profiles=p.data; businesses=b.data; allVisits=v.data;
-  // 재고 숫자는 총괄만, 그 외에는 지역명만
+  // 재고 숫자는 총괄만, 지점장은 지역명만(배분용), 팀장은 아무것도 안 봄
   if(isMaster()){ const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; }
-  else { const ps=await sb.rpc('pool_regions'); poolStock=(ps.data||[]).map(r=>({ ...r, cnt:null })); }
+  else if(isMgr()){ const ps=await sb.rpc('pool_regions'); poolStock=(ps.data||[]).map(r=>({ ...r, cnt:null })); }
+  else poolStock=[];
   visitsByBiz={}; v.data.forEach(x=>(visitsByBiz[x.business_id]??=[]).push(x));
   commentsByBiz={}; c.data.forEach(x=>(commentsByBiz[x.business_id]??=[]).push(x));
   renderCurrent();
@@ -409,14 +410,6 @@ function neglectDays(b){
 function myReceivedToday(){
   return businesses.filter(b=>b.assigned_to===me.id && b.assigned_at
     && new Date(b.assigned_at).toDateString()===new Date().toDateString()).length;
-}
-async function requestDb(city){
-  if(!confirm(`${city} 지역 디비를 신청할까요? (오늘 남은 한도 ${Math.max(0,5-myReceivedToday())}개)`)) return;
-  const { data,error }=await sb.rpc('request_db',{ target_city:city });
-  if(error){ toast(error.message); return; }
-  await loadData();
-  renderCurrent();
-  toast(`${city} ${data}건을 배정받았습니다 (오늘 ${myReceivedToday()}/5개)`);
 }
 
 let rtTimer=null;
@@ -482,7 +475,7 @@ function renderMine(){
     ${neglected.length?`<div class="list-section" style="color:var(--red)">⚠ 방치 · 3일 이상 미접촉 (${neglected.length})</div>`+neglected.map(bizItemHtml).join(''):''}
     ${upcoming.length?`<div class="list-section">📅 방문 예정 (${upcoming.length})</div>`+upcoming.map(bizItemHtml).join(''):''}
     ${['배분됨','연락중','미팅완료','보류','계약'].map(statusGroup).join('')}
-    ${mine.length?'':'<div class="muted" style="padding:24px;text-align:center">진행 중인 업체가 없습니다.<br>지역 탭이나 관리 탭에서 디비를 신청해 보세요.</div>'}
+    ${mine.length?'':'<div class="muted" style="padding:24px;text-align:center">진행 중인 업체가 없습니다.<br>지점장에게 디비 배분을 요청하세요.</div>'}
     ${dropped.length?`<label class="muted" style="display:block;padding:10px 14px">
       <input type="checkbox" ${mineShowDropped?'checked':''} onchange="mineShowDropped=this.checked;renderMine()"> 탈락 업체 보기 (${dropped.length})</label>`:''}
     ${mineShowDropped?dropped.map(bizItemHtml).join(''):''}`;
@@ -568,7 +561,6 @@ function renderRegion(){
     <div class="city-item" onclick="regionNav.city='${esc(city)}';renderRegion()">
       <div class="nm">${esc(city)}</div>
       <span class="muted">진행 ${n.alive}${isMaster()?` · 재고 ${n.pool}`:''}</span>
-      ${!isMaster()&&n.hasStock?`<button class="btn save small" style="margin-left:8px" onclick="event.stopPropagation();requestDb('${esc(city)}')">📥 신청</button>`:''}
       <span style="margin-left:8px;color:var(--gray)">›</span>
     </div>`).join('');
   view.innerHTML=`<div class="prov-tabs">${provHtml}</div>
@@ -762,17 +754,7 @@ function renderAdmin(){
       ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="event.stopPropagation();resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
   }).join('');
 
-  const quota=Math.max(0,5-myReceivedToday());
   v.innerHTML=`
-    ${!isMaster()?`
-    <div class="card"><h3>📥 디비 신청 <span class="muted" style="font-weight:400">· 오늘 남은 한도 ${quota}/5개</span></h3>
-      ${poolStock.length?`
-      <div class="field"><label>지역</label><select id="rqCity">
-        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.province)} ${esc(r.city)}</option>`).join('')}</select></div>
-      <button class="btn save" style="width:100%" ${quota<=0?'disabled':''} onclick="requestDb(document.getElementById('rqCity').value)">신청하기 (최대 5개 자동 배정)</button>`
-      :'<div class="muted">신청 가능한 지역이 없습니다. 관리자(총괄)에게 문의해 주세요.</div>'}
-      <div class="muted" style="margin-top:8px">하루에 받을 수 있는 디비는 1인 최대 5개입니다 (신청·배분 합산).</div>
-    </div>`:''}
     ${isMgr()?`
     <div class="card"><h3>📦 디비 배분</h3>
       <div class="field"><label>받을 사람</label><select id="asAgent">

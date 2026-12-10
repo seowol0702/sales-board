@@ -126,13 +126,13 @@ $$ select b.province, b.city, count(*)
    group by b.province, b.city
    order by count(*) desc $$;
 
--- ── RPC: 신청 가능한 지역 목록 (숫자 없이 지역명만, 로그인 사용자 전체) ──
+-- ── RPC: 배분 가능한 지역 목록 (숫자 없이 지역명만, 지점장·총괄 전용) ──
 create or replace function public.pool_regions()
 returns table(province text, city text)
 language sql stable security definer set search_path = public as
 $$ select distinct b.province, b.city
    from businesses b
-   where auth.uid() is not null and b.status = '재고' and b.assigned_to is null
+   where public.is_mgr() and b.status = '재고' and b.assigned_to is null
    order by b.province, b.city $$;
 
 -- ── 오늘(KST) 해당 사용자가 받은 디비 수 (신청+배분 합산) ──
@@ -142,12 +142,12 @@ $$ select count(*)::int from businesses
    where assigned_to = uid
      and (assigned_at at time zone 'Asia/Seoul')::date = (now() at time zone 'Asia/Seoul')::date $$;
 
--- ── RPC: 본인 디비 신청 (지역 선택 → 자동 배정, 1인 하루 5개 수령 한도) ──
+-- ── RPC: 본인 디비 신청 — 현재는 지점장·총괄 전용으로 잠금 (팀장 셀프 신청 비활성) ──
 create or replace function public.request_db(target_city text)
 returns int language plpgsql security definer set search_path = public as $$
 declare quota int; n int;
 begin
-  if auth.uid() is null then raise exception '로그인이 필요합니다'; end if;
+  if not public.is_mgr() then raise exception '디비 배분은 지점장이 합니다'; end if;
   quota := 5 - public.received_today(auth.uid());
   if quota <= 0 then raise exception '오늘 받을 수 있는 디비(5개)를 모두 받았습니다. 내일 다시 신청해 주세요.'; end if;
   with picked as (
