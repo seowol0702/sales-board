@@ -60,12 +60,14 @@ create index businesses_city_idx on public.businesses (city, status);
 create index businesses_assigned_idx on public.businesses (assigned_to);
 
 alter table public.businesses enable row level security;
--- 조회: 총괄/지점장 전체(재고 포함), 팀장은 본인 배분분만
+-- 조회: 총괄은 전체(재고 포함), 지점장은 배분된 것만(재고 내용은 못 봄), 팀장은 본인 배분분만
 create policy "biz_select" on public.businesses for select to authenticated
-  using (public.is_mgr() or assigned_to = auth.uid());
--- 등록(업로드/개별추가): 총괄/지점장
+  using (public.is_master()
+         or assigned_to = auth.uid()
+         or (public.is_mgr() and status <> '재고'));
+-- 등록(업로드): 총괄만 — 디비 풀은 총괄의 자산
 create policy "biz_insert" on public.businesses for insert to authenticated
-  with check (public.is_mgr());
+  with check (public.is_master());
 -- 직접 수정/삭제: 총괄만 (상태·메모 변경은 아래 RPC로)
 create policy "biz_update_master" on public.businesses for update to authenticated using (public.is_master());
 create policy "biz_delete_master" on public.businesses for delete to authenticated using (public.is_master());
@@ -107,6 +109,16 @@ create policy "comment_insert" on public.comments for insert to authenticated
               and exists (select 1 from public.businesses b where b.id = business_id));
 create policy "comment_delete_master" on public.comments for delete to authenticated
   using (public.is_master());
+
+-- ── RPC: 지역별 재고 수량 (지점장은 숫자만 보고 내용은 못 봄) ──
+create or replace function public.pool_stock()
+returns table(province text, city text, cnt bigint)
+language sql stable security definer set search_path = public as
+$$ select b.province, b.city, count(*)
+   from businesses b
+   where public.is_mgr() and b.status = '재고' and b.assigned_to is null
+   group by b.province, b.city
+   order by count(*) desc $$;
 
 -- ── RPC: 디비 풀에서 자동 배분 (지점장이 지역·개수 선택) ──
 create or replace function public.assign_from_pool(target_agent uuid, target_city text, cnt int)

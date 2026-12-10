@@ -280,7 +280,7 @@ function parseRegion(addr){
 }
 
 /* ───── 상태 ───── */
-let me=null, profiles=[], businesses=[], visitsByBiz={}, allVisits=[], commentsByBiz={};
+let me=null, profiles=[], businesses=[], visitsByBiz={}, allVisits=[], commentsByBiz={}, poolStock=[];
 let calMonth=new Date(); calMonth.setDate(1);
 let regionNav={ prov:'전체', city:null };   // 지역 탭 탐색 상태
 let regionFilter={ q:'', status:'전체', agent:'전체', showDropped:false };
@@ -343,6 +343,7 @@ async function loadData(showToast){
   ]);
   if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
   profiles=p.data; businesses=b.data; allVisits=v.data;
+  if(isMgr()){ const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; } else poolStock=[];
   visitsByBiz={}; v.data.forEach(x=>(visitsByBiz[x.business_id]??=[]).push(x));
   commentsByBiz={}; c.data.forEach(x=>(commentsByBiz[x.business_id]??=[]).push(x));
   renderCurrent();
@@ -354,9 +355,10 @@ async function loadData(showToast){
   if(showToast) toast('새로고침했습니다');
 }
 function visitsOf(b){ return visitsByBiz[b.id]||[]; }
-function pool(){ return businesses.filter(b=>b.status==='재고'); }
 function assigned(){ return businesses.filter(b=>b.status!=='재고'); }
 function alive(list){ return list.filter(b=>b.status!=='탈락'); }
+function stockMap(){ const m={}; poolStock.forEach(r=>m[r.city]=Number(r.cnt)); return m; }
+function stockTotal(){ return poolStock.reduce((s,r)=>s+Number(r.cnt),0); }
 
 let rtTimer=null;
 function scheduleReload(){ clearTimeout(rtTimer); rtTimer=setTimeout(()=>loadData(),600); }
@@ -434,18 +436,22 @@ function closeSheet(id){ $(id).classList.remove('open'); }
 
 /* ───── 지역 ───── */
 function renderRegion(){
-  const data=isMgr()?businesses:businesses.filter(b=>b.assigned_to===me.id);
+  // 재고 내용물은 화면에 안 씀 — 숫자는 poolStock(서버 집계)만 사용
+  const data=(isMgr()?businesses:businesses.filter(b=>b.assigned_to===me.id)).filter(b=>b.status!=='재고');
   const view=$('viewRegion');
   if(regionNav.city){ renderCityView(view,data); return; }
-  // 도 단위 탭 + 시군 목록
-  const provs=['전체',...new Set(data.map(b=>b.province))];
+  // 도 단위 탭 + 시군 목록 (배분된 업체 + 재고 있는 지역 모두 표시)
+  const provs=['전체',...new Set([...data.map(b=>b.province),...poolStock.map(r=>r.province)])];
   const provHtml=provs.map(p=>`<button class="${regionNav.prov===p?'on':''}" onclick="regionNav.prov='${esc(p)}';renderRegion()">${esc(p)}</button>`).join('');
   const inProv=regionNav.prov==='전체'?data:data.filter(b=>b.province===regionNav.prov);
   const cities={};
   inProv.forEach(b=>{ (cities[b.city]??={alive:0,pool:0,total:0});
     cities[b.city].total++;
-    if(b.status==='재고') cities[b.city].pool++;
-    else if(b.status!=='탈락') cities[b.city].alive++; });
+    if(b.status!=='탈락') cities[b.city].alive++; });
+  poolStock.filter(r=>regionNav.prov==='전체'||r.province===regionNav.prov).forEach(r=>{
+    (cities[r.city]??={alive:0,pool:0,total:0});
+    cities[r.city].pool=Number(r.cnt); cities[r.city].total+=Number(r.cnt);
+  });
   const cityHtml=Object.entries(cities).sort((a,c)=>c[1].total-a[1].total).map(([city,n])=>`
     <div class="city-item" onclick="regionNav.city='${esc(city)}';renderRegion()">
       <div class="nm">${esc(city)}</div>
@@ -458,12 +464,12 @@ function renderRegion(){
 function renderCityView(view,data){
   const city=regionNav.city;
   const inCity=data.filter(b=>b.city===city);
-  const cnt=s=>inCity.filter(b=>b.status===s).length;
-  const activeCnt=alive(inCity.filter(b=>b.status!=='재고')).length;
+  const cnt=s=>s==='재고'?(stockMap()[city]||0):inCity.filter(b=>b.status===s).length;
+  const activeCnt=alive(inCity).length;
   const stats=['배분됨','연락중','미팅예정','미팅완료','계약','보류'].map(s=>
     `<div class="stat-box" style="border-top:3px solid ${stColor(s)}"><b>${cnt(s)}</b><span>${s}</span></div>`).join('');
   const agents=[...new Set(inCity.map(b=>b.assigned_to).filter(Boolean))];
-  let list=inCity.filter(b=>b.status!=='재고');
+  let list=inCity.slice();
   if(!regionFilter.showDropped) list=list.filter(b=>b.status!=='탈락');
   if(regionFilter.status!=='전체') list=list.filter(b=>b.status===regionFilter.status);
   if(regionFilter.agent!=='전체') list=list.filter(b=>b.assigned_to===regionFilter.agent);
@@ -625,11 +631,9 @@ function renderAdmin(){
   const weekAgo=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
   const today=todayStr();
 
-  // 재고 현황 (지역별)
-  const stock={};
-  pool().forEach(b=>stock[b.city]=(stock[b.city]||0)+1);
-  const stockRows=Object.entries(stock).sort((a,c)=>c[1]-a[1]).map(([city,n])=>
-    `<div class="dash-row"><div class="nm">${esc(city)}</div><div class="${n<10?'low':''}">${n}개${n<10?' ⚠':''}</div></div>`).join('');
+  // 재고 현황 (지역별 숫자만 — 서버 집계)
+  const stockRows=poolStock.map(r=>
+    `<div class="dash-row"><div class="nm">${esc(r.city)} <span class="muted">${esc(r.province)}</span></div><div class="${r.cnt<10?'low':''}">${r.cnt}개${r.cnt<10?' ⚠':''}</div></div>`).join('');
 
   // 담당자별 현황
   const agentRows=agentsAll.map(p=>{
@@ -648,12 +652,12 @@ function renderAdmin(){
       <div class="field"><label>받을 사람</label><select id="asAgent">
         ${agentsAll.map(p=>`<option value="${p.id}">${esc(p.name)} (${roleName(p.role)})</option>`).join('')}</select></div>
       <div class="field"><label>지역 (재고)</label><select id="asCity">
-        ${Object.entries(stock).sort((a,c)=>c[1]-a[1]).map(([city,n])=>`<option value="${esc(city)}">${esc(city)} (재고 ${n})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
+        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.city)} (재고 ${r.cnt})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
       <div class="field"><label>개수</label><input id="asCnt" type="number" value="6" min="1" max="50" inputmode="numeric"></div>
       <button class="btn save" style="width:100%" onclick="doAssign()">배분하기</button>
       <div class="muted" style="margin-top:8px">선택한 지역의 재고에서 오래된 순으로 자동 배분됩니다.</div>
     </div>
-    <div class="card"><h3>📦 지역별 재고 (${pool().length}개)</h3>
+    <div class="card"><h3>📦 지역별 재고 (${stockTotal()}개) <span class="muted" style="font-weight:400">· 재고 내용은 총괄만 열람</span></h3>
       ${stockRows||'<div class="muted">재고가 없습니다. 총괄에게 디비를 요청하세요.</div>'}</div>`:''}
     ${isMaster()?`
     <div class="card"><h3>⬆ DB 업로드 (총괄)</h3>
