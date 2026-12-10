@@ -55,6 +55,7 @@ create table public.businesses (
   status text not null default '재고'
     check (status in ('재고','배분됨','연락중','미팅예정','미팅완료','계약','보류','탈락')),
   assigned_to uuid references public.profiles(id) on delete set null,
+  assigned_by uuid references public.profiles(id),  -- 배분 주체 (본인 신청이면 본인)
   assigned_at timestamptz,
   next_action_date date,                      -- 미팅/다음 액션 예정일 (캘린더 표시)
   memo text not null default '',              -- 담당자 메모 (대표 성향, 위치 등)
@@ -115,15 +116,42 @@ create policy "comment_insert" on public.comments for insert to authenticated
 create policy "comment_delete_master" on public.comments for delete to authenticated
   using (public.is_master());
 
--- ── RPC: 지역별 재고 수량 (지점장은 숫자만 보고 내용은 못 봄) ──
+-- ── RPC: 지역별 재고 수량 (로그인한 누구나 숫자만 — 내용은 총괄 전용) ──
 create or replace function public.pool_stock()
 returns table(province text, city text, cnt bigint)
 language sql stable security definer set search_path = public as
 $$ select b.province, b.city, count(*)
    from businesses b
-   where public.is_mgr() and b.status = '재고' and b.assigned_to is null
+   where auth.uid() is not null and b.status = '재고' and b.assigned_to is null
    group by b.province, b.city
    order by count(*) desc $$;
+
+-- ── RPC: 팀장 본인 디비 신청 (지역 선택 → 최대 5개, 1인 하루 5개 한도) ──
+create or replace function public.request_db(target_city text)
+returns int language plpgsql security definer set search_path = public as $$
+declare used int; quota int; n int;
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다'; end if;
+  select count(*) into used from businesses
+   where assigned_to = auth.uid() and assigned_by = auth.uid()
+     and (assigned_at at time zone 'Asia/Seoul')::date = (now() at time zone 'Asia/Seoul')::date;
+  quota := 5 - used;
+  if quota <= 0 then raise exception '오늘 신청 한도(5개)를 모두 사용했습니다. 내일 다시 신청해 주세요.'; end if;
+  with picked as (
+    select id from businesses
+    where status = '재고' and assigned_to is null and city = target_city
+    order by created_at
+    limit least(quota, 5)
+    for update skip locked
+  )
+  update businesses b
+     set assigned_to = auth.uid(), assigned_by = auth.uid(),
+         status = '배분됨', assigned_at = now()
+    from picked where b.id = picked.id;
+  get diagnostics n = row_count;
+  if n = 0 then raise exception '해당 지역에 재고가 없습니다'; end if;
+  return n;
+end $$;
 
 -- ── RPC: 디비 풀에서 자동 배분 (지점장이 지역·개수 선택) ──
 create or replace function public.assign_from_pool(target_agent uuid, target_city text, cnt int)
@@ -140,7 +168,8 @@ begin
     for update skip locked
   )
   update businesses b
-     set assigned_to = target_agent, status = '배분됨', assigned_at = now()
+     set assigned_to = target_agent, assigned_by = auth.uid(),
+         status = '배분됨', assigned_at = now()
     from picked where b.id = picked.id;
   get diagnostics n = row_count;
   return n;

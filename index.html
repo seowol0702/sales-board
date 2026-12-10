@@ -223,14 +223,14 @@
   <div class="sheet-head"><h2>⬆ DB 업로드 (재고 등록)</h2><button class="close-x" onclick="closeSheet('uploadSheet')">✕</button></div>
   <div class="sheet-body">
     <div class="upload-hint">
-      엑셀에서 <b>업체명 · 대표자명 · 전화번호 · 주소 · 사업자번호(선택) · 업종(선택)</b> 순서의
-      열을 복사해 붙여넣으세요. 지역(도/시군)은 주소에서 자동 분류됩니다.
-      업로드된 업체는 <b>재고</b>로 들어가며, 배분 전까지 팀장에게 보이지 않습니다.
+      열 순서: <b>업체명 · 대표자명 · 전화번호 · 주소 · 사업자번호</b> (업종은 선택, 6번째)<br>
+      <a href="업로드_예시.xlsx" download style="font-weight:700">📥 예시 엑셀파일 다운로드</a> — 받아서 내용만 바꿔 그대로 올리면 됩니다.<br>
+      지역(도/시군)은 주소에서 자동 분류되고, 업로드된 업체는 <b>재고</b>로 들어가 배분 전까지 팀장에게 보이지 않습니다.
     </div>
-    <div class="field"><textarea id="upText" style="min-height:130px" placeholder="업체명	대표자명	전화번호	주소	사업자번호	업종"></textarea></div>
+    <div class="field"><textarea id="upText" style="min-height:130px" placeholder="업체명	대표자명	전화번호	주소	사업자번호"></textarea></div>
     <div class="btn-row">
-      <button class="btn cancel small" onclick="document.getElementById('csvFile').click()">📄 CSV 파일</button>
-      <input type="file" id="csvFile" accept=".csv,.txt,.tsv" style="display:none" onchange="readCsv(this)">
+      <button class="btn cancel small" onclick="document.getElementById('csvFile').click()">📄 엑셀/CSV 파일</button>
+      <input type="file" id="csvFile" accept=".csv,.txt,.tsv,.xlsx,.xls" style="display:none" onchange="readCsv(this)">
       <button class="btn save" style="flex:1" id="btnUpload" onclick="doUpload()">업로드</button>
     </div>
     <div id="upProgress" class="muted" style="margin-top:10px"></div>
@@ -240,6 +240,7 @@
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 'use strict';
 
@@ -343,7 +344,7 @@ async function loadData(showToast){
   ]);
   if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
   profiles=p.data; businesses=b.data; allVisits=v.data;
-  if(isMgr()){ const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; } else poolStock=[];
+  { const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; }
   visitsByBiz={}; v.data.forEach(x=>(visitsByBiz[x.business_id]??=[]).push(x));
   commentsByBiz={}; c.data.forEach(x=>(commentsByBiz[x.business_id]??=[]).push(x));
   renderCurrent();
@@ -359,6 +360,19 @@ function assigned(){ return businesses.filter(b=>b.status!=='재고'); }
 function alive(list){ return list.filter(b=>b.status!=='탈락'); }
 function stockMap(){ const m={}; poolStock.forEach(r=>m[r.city]=Number(r.cnt)); return m; }
 function stockTotal(){ return poolStock.reduce((s,r)=>s+Number(r.cnt),0); }
+// 오늘 본인이 '신청'으로 받은 개수 (하루 5개 한도)
+function myRequestedToday(){
+  return businesses.filter(b=>b.assigned_to===me.id && b.assigned_by===me.id && b.assigned_at
+    && new Date(b.assigned_at).toDateString()===new Date().toDateString()).length;
+}
+async function requestDb(city){
+  if(!confirm(`${city} 지역 디비를 신청할까요? (최대 5개, 오늘 남은 한도 ${5-myRequestedToday()}개)`)) return;
+  const { data,error }=await sb.rpc('request_db',{ target_city:city });
+  if(error){ toast(error.message); return; }
+  await loadData();
+  renderCurrent();
+  toast(`${city} ${data}건을 배정받았습니다 (오늘 ${myRequestedToday()}/5개)`);
+}
 
 let rtTimer=null;
 function scheduleReload(){ clearTimeout(rtTimer); rtTimer=setTimeout(()=>loadData(),600); }
@@ -455,7 +469,8 @@ function renderRegion(){
   const cityHtml=Object.entries(cities).sort((a,c)=>c[1].total-a[1].total).map(([city,n])=>`
     <div class="city-item" onclick="regionNav.city='${esc(city)}';renderRegion()">
       <div class="nm">${esc(city)}</div>
-      <span class="muted">진행 ${n.alive}${isMgr()?` · 재고 ${n.pool}`:''}</span>
+      <span class="muted">진행 ${n.alive} · 재고 ${n.pool}</span>
+      ${!isMaster()&&n.pool>0?`<button class="btn save small" style="margin-left:8px" onclick="event.stopPropagation();requestDb('${esc(city)}')">📥 신청</button>`:''}
       <span style="margin-left:8px;color:var(--gray)">›</span>
     </div>`).join('');
   view.innerHTML=`<div class="prov-tabs">${provHtml}</div>
@@ -646,7 +661,15 @@ function renderAdmin(){
       ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
   }).join('');
 
+  const quota=5-myRequestedToday();
   v.innerHTML=`
+    ${!isMaster()?`
+    <div class="card"><h3>📥 디비 신청 <span class="muted" style="font-weight:400">· 오늘 남은 한도 ${quota}/5개</span></h3>
+      <div class="field"><label>지역</label><select id="rqCity">
+        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.city)} (재고 ${r.cnt})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
+      <button class="btn save" style="width:100%" ${quota<=0?'disabled':''} onclick="requestDb(document.getElementById('rqCity').value)">신청하기 (최대 5개 자동 배정)</button>
+      <div class="muted" style="margin-top:8px">하루 1인 최대 5개까지 신청할 수 있습니다. 지역을 고르면 그 지역 재고에서 자동 배정됩니다.</div>
+    </div>`:''}
     ${isMgr()?`
     <div class="card"><h3>📦 디비 배분</h3>
       <div class="field"><label>받을 사람</label><select id="asAgent">
@@ -689,7 +712,31 @@ async function resetPw(id,name){
 /* ───── 업로드 (총괄) ───── */
 function readCsv(input){
   const f=input.files[0]; if(!f) return;
-  const r=new FileReader(); r.onload=()=>{ $('upText').value=r.result; }; r.readAsText(f);
+  const name=f.name.toLowerCase();
+  const r=new FileReader();
+  if(name.endsWith('.xlsx')||name.endsWith('.xls')){
+    r.onload=()=>{
+      try{
+        const wb=XLSX.read(new Uint8Array(r.result),{type:'array'});
+        const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});
+        $('upText').value=rows.map(row=>row.join('\t')).join('\n');
+        toast(`엑셀에서 ${rows.length}줄을 불러왔습니다`);
+      }catch{ toast('엑셀 파일을 읽지 못했습니다'); }
+    };
+    r.readAsArrayBuffer(f);
+  }else{
+    r.onload=()=>{
+      let text=r.result;
+      // 한글 깨짐(EUC-KR 저장 CSV) 자동 복구
+      if(/�/.test(text)){
+        const r2=new FileReader();
+        r2.onload=()=>{ try{ $('upText').value=new TextDecoder('euc-kr').decode(r2.result); }catch{ $('upText').value=text; } };
+        r2.readAsArrayBuffer(f); input.value=''; return;
+      }
+      $('upText').value=text;
+    };
+    r.readAsText(f);
+  }
   input.value='';
 }
 function parseRows(text){
