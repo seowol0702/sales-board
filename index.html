@@ -344,7 +344,9 @@ async function loadData(showToast){
   ]);
   if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
   profiles=p.data; businesses=b.data; allVisits=v.data;
-  { const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; }
+  // 재고 숫자는 총괄만, 그 외에는 지역명만
+  if(isMaster()){ const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; }
+  else { const ps=await sb.rpc('pool_regions'); poolStock=(ps.data||[]).map(r=>({ ...r, cnt:null })); }
   visitsByBiz={}; v.data.forEach(x=>(visitsByBiz[x.business_id]??=[]).push(x));
   commentsByBiz={}; c.data.forEach(x=>(commentsByBiz[x.business_id]??=[]).push(x));
   renderCurrent();
@@ -360,18 +362,18 @@ function assigned(){ return businesses.filter(b=>b.status!=='재고'); }
 function alive(list){ return list.filter(b=>b.status!=='탈락'); }
 function stockMap(){ const m={}; poolStock.forEach(r=>m[r.city]=Number(r.cnt)); return m; }
 function stockTotal(){ return poolStock.reduce((s,r)=>s+Number(r.cnt),0); }
-// 오늘 본인이 '신청'으로 받은 개수 (하루 5개 한도)
-function myRequestedToday(){
-  return businesses.filter(b=>b.assigned_to===me.id && b.assigned_by===me.id && b.assigned_at
+// 오늘 본인이 받은 디비 수 (신청+배분 합산, 하루 5개 한도)
+function myReceivedToday(){
+  return businesses.filter(b=>b.assigned_to===me.id && b.assigned_at
     && new Date(b.assigned_at).toDateString()===new Date().toDateString()).length;
 }
 async function requestDb(city){
-  if(!confirm(`${city} 지역 디비를 신청할까요? (최대 5개, 오늘 남은 한도 ${5-myRequestedToday()}개)`)) return;
+  if(!confirm(`${city} 지역 디비를 신청할까요? (오늘 남은 한도 ${Math.max(0,5-myReceivedToday())}개)`)) return;
   const { data,error }=await sb.rpc('request_db',{ target_city:city });
   if(error){ toast(error.message); return; }
   await loadData();
   renderCurrent();
-  toast(`${city} ${data}건을 배정받았습니다 (오늘 ${myRequestedToday()}/5개)`);
+  toast(`${city} ${data}건을 배정받았습니다 (오늘 ${myReceivedToday()}/5개)`);
 }
 
 let rtTimer=null;
@@ -464,13 +466,14 @@ function renderRegion(){
     if(b.status!=='탈락') cities[b.city].alive++; });
   poolStock.filter(r=>regionNav.prov==='전체'||r.province===regionNav.prov).forEach(r=>{
     (cities[r.city]??={alive:0,pool:0,total:0});
-    cities[r.city].pool=Number(r.cnt); cities[r.city].total+=Number(r.cnt);
+    cities[r.city].hasStock=true;
+    if(r.cnt!=null){ cities[r.city].pool=Number(r.cnt); cities[r.city].total+=Number(r.cnt); }
   });
   const cityHtml=Object.entries(cities).sort((a,c)=>c[1].total-a[1].total).map(([city,n])=>`
     <div class="city-item" onclick="regionNav.city='${esc(city)}';renderRegion()">
       <div class="nm">${esc(city)}</div>
-      <span class="muted">진행 ${n.alive} · 재고 ${n.pool}</span>
-      ${!isMaster()&&n.pool>0?`<button class="btn save small" style="margin-left:8px" onclick="event.stopPropagation();requestDb('${esc(city)}')">📥 신청</button>`:''}
+      <span class="muted">진행 ${n.alive}${isMaster()?` · 재고 ${n.pool}`:''}</span>
+      ${!isMaster()&&n.hasStock?`<button class="btn save small" style="margin-left:8px" onclick="event.stopPropagation();requestDb('${esc(city)}')">📥 신청</button>`:''}
       <span style="margin-left:8px;color:var(--gray)">›</span>
     </div>`).join('');
   view.innerHTML=`<div class="prov-tabs">${provHtml}</div>
@@ -493,7 +496,7 @@ function renderCityView(view,data){
   list.sort((a,c)=>(c.assigned_at||'').localeCompare(a.assigned_at||''));
   view.innerHTML=`
     <span class="backlink" onclick="regionNav.city=null;renderRegion()">‹ ${esc(regionNav.prov)} 지역 목록</span>
-    <div class="card"><h3>${esc(city)} · 진행 ${activeCnt}곳${isMgr()?` · 재고 ${cnt('재고')}곳 · 탈락 ${cnt('탈락')}곳`:''}</h3>
+    <div class="card"><h3>${esc(city)} · 진행 ${activeCnt}곳${isMaster()?` · 재고 ${cnt('재고')}곳`:''}${isMgr()?` · 탈락 ${cnt('탈락')}곳`:''}</h3>
       <div class="stat-chips">${stats}</div></div>
     <div class="filters">
       <input placeholder="업체명·업종·메모 검색" value="${esc(regionFilter.q)}" oninput="regionFilter.q=this.value;renderRegion()">
@@ -661,27 +664,30 @@ function renderAdmin(){
       ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
   }).join('');
 
-  const quota=5-myRequestedToday();
+  const quota=Math.max(0,5-myReceivedToday());
   v.innerHTML=`
     ${!isMaster()?`
     <div class="card"><h3>📥 디비 신청 <span class="muted" style="font-weight:400">· 오늘 남은 한도 ${quota}/5개</span></h3>
+      ${poolStock.length?`
       <div class="field"><label>지역</label><select id="rqCity">
-        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.city)} (재고 ${r.cnt})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
-      <button class="btn save" style="width:100%" ${quota<=0?'disabled':''} onclick="requestDb(document.getElementById('rqCity').value)">신청하기 (최대 5개 자동 배정)</button>
-      <div class="muted" style="margin-top:8px">하루 1인 최대 5개까지 신청할 수 있습니다. 지역을 고르면 그 지역 재고에서 자동 배정됩니다.</div>
+        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.province)} ${esc(r.city)}</option>`).join('')}</select></div>
+      <button class="btn save" style="width:100%" ${quota<=0?'disabled':''} onclick="requestDb(document.getElementById('rqCity').value)">신청하기 (최대 5개 자동 배정)</button>`
+      :'<div class="muted">신청 가능한 지역이 없습니다. 관리자(총괄)에게 문의해 주세요.</div>'}
+      <div class="muted" style="margin-top:8px">하루에 받을 수 있는 디비는 1인 최대 5개입니다 (신청·배분 합산).</div>
     </div>`:''}
     ${isMgr()?`
     <div class="card"><h3>📦 디비 배분</h3>
       <div class="field"><label>받을 사람</label><select id="asAgent">
         ${agentsAll.map(p=>`<option value="${p.id}">${esc(p.name)} (${roleName(p.role)})</option>`).join('')}</select></div>
-      <div class="field"><label>지역 (재고)</label><select id="asCity">
-        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.city)} (재고 ${r.cnt})</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
-      <div class="field"><label>개수</label><input id="asCnt" type="number" value="6" min="1" max="50" inputmode="numeric"></div>
+      <div class="field"><label>지역</label><select id="asCity">
+        ${poolStock.map(r=>`<option value="${esc(r.city)}">${esc(r.province)} ${esc(r.city)}${isMaster()&&r.cnt!=null?` (재고 ${r.cnt})`:''}</option>`).join('')||'<option value="">재고 없음</option>'}</select></div>
+      <div class="field"><label>개수</label><input id="asCnt" type="number" value="5" min="1" max="5" inputmode="numeric"></div>
       <button class="btn save" style="width:100%" onclick="doAssign()">배분하기</button>
-      <div class="muted" style="margin-top:8px">선택한 지역의 재고에서 오래된 순으로 자동 배분됩니다.</div>
-    </div>
-    <div class="card"><h3>📦 지역별 재고 (${stockTotal()}개) <span class="muted" style="font-weight:400">· 재고 내용은 총괄만 열람</span></h3>
-      ${stockRows||'<div class="muted">재고가 없습니다. 총괄에게 디비를 요청하세요.</div>'}</div>`:''}
+      <div class="muted" style="margin-top:8px">받는 사람의 하루 5개 한도 안에서, 그 지역 재고에서 오래된 순으로 배분됩니다.</div>
+    </div>`:''}
+    ${isMaster()?`
+    <div class="card"><h3>📦 지역별 재고 (${stockTotal()}개) <span class="muted" style="font-weight:400">· 총괄만 보이는 화면</span></h3>
+      ${stockRows||'<div class="muted">재고가 없습니다. DB를 업로드해 주세요.</div>'}</div>`:''}
     ${isMaster()?`
     <div class="card"><h3>⬆ DB 업로드 (총괄)</h3>
       <button class="btn save" style="width:100%" onclick="document.getElementById('uploadSheet').classList.add('open')">업로드 열기</button></div>`:''}
