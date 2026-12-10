@@ -150,6 +150,22 @@
   .dash-row .nm { font-weight: 700; flex: 1; }
   .dash-row .st { color: var(--gray); font-size: 12.5px; }
   .low { color: var(--red); font-weight: 800; }
+
+  /* ── 🎄 12월 한정 크리스마스 ── */
+  .festive header { background: linear-gradient(90deg, #14532d, #166534 55%, #7f1d1d); border-bottom: 2px solid #d4af37; }
+  .festive header h1, .festive header .who { color: #fff; }
+  .festive nav button.on { color: #b91c1c; }
+  .festive .auth-card h1 { color: #166534; }
+  .snowflake {
+    position: fixed; top: -24px; z-index: 9999; pointer-events: none; user-select: none;
+    color: #9ec5e8; text-shadow: 0 1px 2px rgba(255,255,255,.8);
+    animation: snowfall linear infinite;
+  }
+  @keyframes snowfall {
+    0% { transform: translateY(-24px) translateX(0) rotate(0deg); opacity: 0; }
+    6% { opacity: .9; }
+    100% { transform: translateY(105vh) translateX(36px) rotate(300deg); opacity: .5; }
+  }
 </style>
 </head>
 <body>
@@ -915,6 +931,26 @@ async function doUpload(){
   uploading=false; $('btnUpload').disabled=false;
   renderCurrent(); toast('업로드가 끝났습니다');
 }
+
+/* ───── 🎄 12월 한정 크리스마스 장식 ───── */
+(function festive(){
+  if(new Date().getMonth()!==11) return;   // 12월에만, 1월부터 자동 해제
+  document.body.classList.add('festive');
+  $('hdTitle').textContent='🎄 미팅 업체 현황판';
+  const authH1=document.querySelector('#authScreen h1');
+  if(authH1) authH1.textContent='🎄 미팅 업체 현황판 ⛄';
+  const flakes=['❄','❅','❆','✦'];
+  for(let i=0;i<14;i++){
+    const s=document.createElement('span');
+    s.className='snowflake';
+    s.textContent=flakes[i%flakes.length];
+    s.style.left=Math.random()*100+'vw';
+    s.style.fontSize=(10+Math.random()*10)+'px';
+    s.style.animationDuration=(9+Math.random()*10)+'s';
+    s.style.animationDelay=(-Math.random()*18)+'s';
+    document.body.appendChild(s);
+  }
+})();
 
 /* ───── 토스트 / 시작 ───── */
 let toastTimer;
