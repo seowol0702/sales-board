@@ -195,12 +195,14 @@
         <span class="cal-ev" style="font-size:12px;padding:2px 6px;margin-left:6px">■ 방문 기록</span>
       </div>
     </div>
+    <div class="view" id="viewMine"></div>
     <div class="view" id="viewRegion"></div>
     <div class="view" id="viewMap"><div id="mapBox"></div></div>
     <div class="view" id="viewAdmin"></div>
   </main>
   <nav>
     <button id="nav-viewCal" class="on" onclick="switchTab('viewCal')"><span class="ico">📅</span>캘린더</button>
+    <button id="nav-viewMine" onclick="switchTab('viewMine')"><span class="ico">📋</span>내 업체</button>
     <button id="nav-viewRegion" onclick="switchTab('viewRegion')"><span class="ico">🗂</span>지역</button>
     <button id="nav-viewMap" onclick="switchTab('viewMap')"><span class="ico">🗺</span>지도</button>
     <button id="nav-viewAdmin" onclick="switchTab('viewAdmin')"><span class="ico">☰</span>관리</button>
@@ -416,9 +418,47 @@ function switchTab(v){
 }
 function renderCurrent(){
   if(curView==='viewCal') renderCal();
+  else if(curView==='viewMine') renderMine();
   else if(curView==='viewRegion') renderRegion();
   else if(curView==='viewMap') renderMarkers();
   else if(curView==='viewAdmin') renderAdmin();
+}
+
+/* ───── 내 업체 (본인 진행 디비 정리) ───── */
+let mineShowDropped=false;
+function renderMine(){
+  const today=todayStr();
+  const mineAll=businesses.filter(b=>b.assigned_to===me.id&&b.status!=='재고');
+  const mine=alive(mineAll);
+  const due=mine.filter(b=>b.next_action_date&&b.next_action_date<=today)
+    .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
+  const dueSet=new Set(due.map(b=>b.id));
+  const upcoming=mine.filter(b=>!dueSet.has(b.id)&&b.next_action_date&&b.next_action_date>today)
+    .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
+  const upSet=new Set(upcoming.map(b=>b.id));
+  const rest=mine.filter(b=>!dueSet.has(b.id)&&!upSet.has(b.id));
+  const dropped=mineAll.filter(b=>b.status==='탈락');
+  const statusGroup=s=>{
+    const list=rest.filter(b=>b.status===s)
+      .sort((a,c)=>(c.assigned_at||'').localeCompare(a.assigned_at||''));
+    return list.length?`<div class="list-section" style="color:${stColor(s)}">${s} · ${list.length}곳</div>`+list.map(bizItemHtml).join(''):'';
+  };
+  $('viewMine').innerHTML=`
+    <div class="card" style="margin-top:12px">
+      <div class="stat-chips">
+        <div class="stat-box"><b>${mine.length}</b><span>진행 업체</span></div>
+        <div class="stat-box"><b class="${due.length?'low':''}">${due.length}</b><span>오늘 할 일</span></div>
+        <div class="stat-box"><b>${upcoming.length}</b><span>방문 예정</span></div>
+        <div class="stat-box"><b>${mine.filter(b=>b.status==='계약').length}</b><span>계약</span></div>
+      </div>
+    </div>
+    ${due.length?`<div class="list-section" style="color:var(--red)">🔥 오늘 할 일 · 예정일 지난 것 (${due.length})</div>`+due.map(bizItemHtml).join(''):''}
+    ${upcoming.length?`<div class="list-section">📅 방문 예정 (${upcoming.length})</div>`+upcoming.map(bizItemHtml).join(''):''}
+    ${['배분됨','연락중','미팅완료','보류','계약'].map(statusGroup).join('')}
+    ${mine.length?'':'<div class="muted" style="padding:24px;text-align:center">진행 중인 업체가 없습니다.<br>지역 탭이나 관리 탭에서 디비를 신청해 보세요.</div>'}
+    ${dropped.length?`<label class="muted" style="display:block;padding:10px 14px">
+      <input type="checkbox" ${mineShowDropped?'checked':''} onchange="mineShowDropped=this.checked;renderMine()"> 탈락 업체 보기 (${dropped.length})</label>`:''}
+    ${mineShowDropped?dropped.map(bizItemHtml).join(''):''}`;
 }
 
 /* ───── 캘린더 ───── */
