@@ -188,6 +188,7 @@
       <div id="calHead">
         <button onclick="calMove(-1)">◀</button><h2 id="calTitle"></h2><button onclick="calMove(1)">▶</button>
       </div>
+      <div id="calFilterWrap" style="text-align:center;padding:0 12px 2px"></div>
       <div id="calGrid"></div>
       <div class="card" id="calLegend">
         <span class="cal-ev plan" style="font-size:12px;padding:2px 6px">■ 미팅/일정 예정</span>
@@ -210,6 +211,12 @@
 <div class="sheet" id="daySheet">
   <div class="sheet-head"><h2 id="dayTitle"></h2><button class="close-x" onclick="closeSheet('daySheet')">✕</button></div>
   <div class="sheet-body" id="dayBody"></div>
+</div>
+
+<!-- 팀장 전용 화면 (지점장/총괄용) -->
+<div class="sheet" id="agentSheet">
+  <div class="sheet-head"><h2 id="agTitle"></h2><button class="close-x" onclick="closeSheet('agentSheet')">✕</button></div>
+  <div class="sheet-body" id="agBody"></div>
 </div>
 
 <!-- 업체 상세 -->
@@ -417,18 +424,27 @@ function renderCurrent(){
 /* ───── 캘린더 ───── */
 function calMove(d){ calMonth.setMonth(calMonth.getMonth()+d); renderCal(); }
 function dstr(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+let calAgentFilter='all';
+function calVisits(){ return allVisits.filter(v=>calAgentFilter==='all'||v.created_by===calAgentFilter); }
+function calPlans(){ return alive(assigned()).filter(b=>b.next_action_date&&(calAgentFilter==='all'||b.assigned_to===calAgentFilter)); }
 function renderCal(){
   const y=calMonth.getFullYear(), m=calMonth.getMonth();
   $('calTitle').textContent=`${y}년 ${m+1}월`;
+  // 지점장/총괄은 담당자별로 걸러보기
+  $('calFilterWrap').innerHTML=isMgr()?`
+    <select onchange="calAgentFilter=this.value;renderCal()" style="padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px">
+      <option value="all">👥 전체 보기</option>
+      ${profiles.filter(p=>p.role!=='master').map(p=>`<option value="${p.id}" ${calAgentFilter===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}
+    </select>`:'';
   const first=new Date(y,m,1), start=new Date(first); start.setDate(1-first.getDay());
   const today=todayStr();
   const byDate={};
-  allVisits.forEach(v=>{
+  calVisits().forEach(v=>{
     const b=businesses.find(x=>x.id===v.business_id); if(!b) return;
     (byDate[v.visit_date]??=[]).push({type:'visit',b,label:b.name});
   });
-  alive(assigned()).forEach(b=>{
-    if(b.next_action_date) (byDate[b.next_action_date]??=[]).push({type:'plan',b,label:b.name});
+  calPlans().forEach(b=>{
+    (byDate[b.next_action_date]??=[]).push({type:'plan',b,label:b.name});
   });
   let html='일월화수목금토'.split('').map(d=>`<div class="cal-dow">${d}</div>`).join('');
   const cur=new Date(start);
@@ -444,8 +460,8 @@ function renderCal(){
   $('calGrid').innerHTML=html;
 }
 function openDay(ds){
-  const plans=alive(assigned()).filter(b=>b.next_action_date===ds);
-  const vis=allVisits.filter(v=>v.visit_date===ds)
+  const plans=calPlans().filter(b=>b.next_action_date===ds);
+  const vis=calVisits().filter(v=>v.visit_date===ds)
     .map(v=>({v,b:businesses.find(x=>x.id===v.business_id)})).filter(x=>x.b);
   $('dayTitle').textContent=ds.slice(5).replace('-','월 ')+'일';
   $('dayBody').innerHTML=
@@ -671,9 +687,10 @@ function renderAdmin(){
     const week=allVisits.filter(x=>x.created_by===p.id&&x.visit_date>=weekAgo).length;
     const due=mine.filter(b=>b.next_action_date&&b.next_action_date<=today).length;
     const deal=mine.filter(b=>b.status==='계약').length;
-    return `<div class="dash-row"><div class="nm">${esc(p.name)} <span class="muted">${roleName(p.role)}</span></div>
-      <div class="st">보유 <b>${mine.length}</b> · 주간방문 <b>${week}</b> · 오늘할일 <b>${due}</b> · 계약 <b>${deal}</b></div>
-      ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
+    return `<div class="dash-row" style="cursor:pointer" onclick="openAgent('${p.id}')">
+      <div class="nm">${esc(p.name)} <span class="muted">${roleName(p.role)} ›</span></div>
+      <div class="st">보유 <b>${mine.length}</b> · 주간방문 <b>${week}</b> · ${due?`<span class="low">오늘할일 <b>${due}</b></span>`:'오늘할일 <b>0</b>'} · 계약 <b>${deal}</b></div>
+      ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="event.stopPropagation();resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
   }).join('');
 
   const quota=Math.max(0,5-myReceivedToday());
@@ -719,6 +736,42 @@ async function doAssign(){
   switchTab('viewAdmin');
   toast(`${profName(agent)}님에게 ${city} ${data}건을 배분했습니다`+(data<cnt?` (재고 부족: ${cnt-data}건 미달)`:''));
 }
+/* ───── 팀장 전용 화면 (지점장/총괄) ───── */
+function openAgent(id){
+  if(!isMgr()) return;
+  const p=profiles.find(x=>x.id===id); if(!p) return;
+  const today=todayStr();
+  const mine=businesses.filter(b=>b.assigned_to===id&&b.status!=='재고');
+  const act=alive(mine);
+  const due=act.filter(b=>b.next_action_date&&b.next_action_date<=today)
+    .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
+  const upcoming=act.filter(b=>b.next_action_date&&b.next_action_date>today)
+    .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
+  const bizName=bid=>businesses.find(b=>b.id===bid)?.name||'(삭제된 업체)';
+  const acts=[
+    ...allVisits.filter(v=>v.created_by===id).map(v=>({at:v.created_at,html:`<b>${v.no}차 방문</b> ${esc(bizName(v.business_id))}<div class="tl-text">${esc(v.note)}</div>`,bid:v.business_id})),
+    ...Object.values(commentsByBiz).flat().filter(c=>c.created_by===id).map(c=>({at:c.created_at,html:`💬 ${esc(bizName(c.business_id))}<div class="tl-text">${esc(c.text)}</div>`,bid:c.business_id}))
+  ].sort((a,c)=>(c.at||'').localeCompare(a.at||'')).slice(0,8);
+  const rest=act.slice().sort((a,c)=>(c.assigned_at||'').localeCompare(a.assigned_at||''));
+  const dropped=mine.length-act.length;
+  $('agTitle').textContent=`${p.name} (${roleName(p.role)})`;
+  $('agBody').innerHTML=`
+    <div class="stat-chips" style="margin-bottom:12px">
+      <div class="stat-box"><b>${act.length}</b><span>진행 업체</span></div>
+      <div class="stat-box"><b class="${due.length?'low':''}">${due.length}</b><span>오늘 할 일</span></div>
+      <div class="stat-box"><b>${act.filter(b=>b.status==='계약').length}</b><span>계약</span></div>
+      <div class="stat-box"><b>${dropped}</b><span>탈락</span></div>
+    </div>
+    ${due.length?`<div class="section-title"><span>🔥 오늘 할 일 · 예정일 지난 것 (${due.length})</span></div>`+due.map(bizItemHtml).join(''):''}
+    ${upcoming.length?`<div class="section-title"><span>📅 방문 예정 (${upcoming.length})</span></div>`+upcoming.slice(0,10).map(bizItemHtml).join(''):''}
+    <div class="section-title"><span>🕘 최근 활동</span></div>
+    ${acts.map(a=>`<div class="tl-item" style="cursor:pointer" onclick="openDetail('${a.bid}')">
+      <div class="tl-head"><span>${esc((a.at||'').slice(0,10))}</span></div>${a.html}</div>`).join('')||'<div class="muted">아직 활동이 없습니다</div>'}
+    <div class="section-title"><span>전체 업체 (${rest.length})</span></div>
+    ${rest.map(bizItemHtml).join('')||'<div class="muted">배분된 업체가 없습니다</div>'}`;
+  $('agentSheet').classList.add('open');
+}
+
 async function resetPw(id,name){
   const pw=prompt(`'${name}'님의 새 비밀번호 (6자 이상)`);
   if(pw===null) return;
