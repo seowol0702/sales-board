@@ -669,7 +669,13 @@ function openDetail(id){
     <div class="info-row"><div class="k">다음 일정</div><div class="v">${touch
       ?`<input id="dtNext" type="date" value="${esc(b.next_action_date)}" onchange="saveNext('${b.id}')" style="padding:4px 8px;border:1px solid var(--border);border-radius:8px">`
       :esc(b.next_action_date||'-')}</div></div>
-    ${isMgr()?`<div class="btn-row"><button class="btn cancel small" onclick="doReturnPool('${b.id}')">↩ 재고로 회수</button></div>`:''}
+    ${isMgr()?`<div class="btn-row">
+      <select id="dtMove" style="flex:2;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13.5px" onchange="doReassign('${b.id}', this.value)">
+        <option value="">↔ 담당자 변경…</option>
+        ${profiles.filter(p=>p.id!==b.assigned_to).map(p=>`<option value="${p.id}">${esc(p.name)} (${roleName(p.role)})${p.id===me.id?' — 나에게':''}</option>`).join('')}
+      </select>
+      <button class="btn cancel small" onclick="doReturnPool('${b.id}')">↩ 재고로 회수</button>
+    </div>`:''}
 
     <div class="section-title"><span>📝 메모 (담당자용 · 대표 성향, 위치 등)</span></div>
     ${touch?`<div class="field"><textarea id="memoBox">${esc(b.memo)}</textarea>
@@ -735,6 +741,18 @@ async function addVisit(id,no){
   if(error){ toast('저장 실패: '+error.message); return; }
   (visitsByBiz[id]??=[]).push(data); allVisits.push(data);
   renderCurrent(); openDetail(id); toast('방문 기록 저장');
+}
+async function doReassign(id, target){
+  if(!target) return;
+  const b=businesses.find(x=>x.id===id);
+  if(!confirm(`'${b.name}' 업체를 ${profName(target)}님에게 옮길까요?\n(상태·방문기록·메모는 그대로 유지됩니다)`)){
+    if($('dtMove')) $('dtMove').value=''; return;
+  }
+  const { error }=await sb.rpc('reassign_biz',{ biz_id:id, target_agent:target });
+  if(error){ toast(error.message); if($('dtMove')) $('dtMove').value=''; return; }
+  b.assigned_to=target; b.assigned_by=me.id; b.assigned_at=new Date().toISOString();
+  renderCurrent(); openDetail(id);
+  toast(`${profName(target)}님에게 이동했습니다`);
 }
 async function doReturnPool(id){
   const b=businesses.find(x=>x.id===id);

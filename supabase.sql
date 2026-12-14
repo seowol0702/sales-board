@@ -190,6 +190,25 @@ begin
   return n;
 end $$;
 
+-- ── RPC: 담당자 변경 (지점장·총괄이 배분된 업체를 다른 사람/본인에게 이동) ──
+create or replace function public.reassign_biz(biz_id uuid, target_agent uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare quota int;
+begin
+  if not public.is_mgr() then raise exception '권한이 없습니다'; end if;
+  if not exists (select 1 from businesses where id = biz_id and status <> '재고') then
+    raise exception '배분된 업체가 아닙니다';
+  end if;
+  if exists (select 1 from businesses where id = biz_id and assigned_to = target_agent) then
+    return;  -- 이미 그 사람 담당
+  end if;
+  quota := 5 - public.received_today(target_agent);
+  if quota <= 0 then raise exception '받는 분이 오늘 이미 5개를 받았습니다. 내일 옮기거나 재고로 회수해 주세요.'; end if;
+  update businesses
+     set assigned_to = target_agent, assigned_by = auth.uid(), assigned_at = now()
+   where id = biz_id;
+end $$;
+
 -- ── RPC: 배분 회수 (재고로 되돌리기) ──
 create or replace function public.return_to_pool(biz_id uuid)
 returns void language plpgsql security definer set search_path = public as $$
