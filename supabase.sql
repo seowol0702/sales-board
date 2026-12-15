@@ -57,6 +57,7 @@ create table public.businesses (
   assigned_to uuid references public.profiles(id) on delete set null,
   assigned_by uuid references public.profiles(id),  -- 배분 주체 (본인 신청이면 본인)
   assigned_at timestamptz,
+  status_changed_at timestamptz,                    -- 상태가 마지막으로 바뀐 시각 (진행 건 보드용)
   next_action_date date,                      -- 미팅/다음 액션 예정일 (캘린더 표시)
   memo text not null default '',              -- 담당자 메모 (대표 성향, 위치 등)
   created_by uuid not null default auth.uid() references public.profiles(id),
@@ -169,12 +170,14 @@ end $$;
 -- ── RPC: 디비 풀에서 자동 배분 (지점장이 지역·개수 선택) ──
 create or replace function public.assign_from_pool(target_agent uuid, target_city text, cnt int)
 returns int language plpgsql security definer set search_path = public as $$
-declare n int; quota int;
+declare n int; quota int; blocked text;
 begin
   if not public.is_mgr() then raise exception '권한이 없습니다'; end if;
   if cnt < 1 or cnt > 50 then raise exception '배분 개수는 1~50개입니다'; end if;
   quota := 5 - public.received_today(target_agent);  -- 받는 사람도 하루 5개 한도
   if quota <= 0 then raise exception '해당 팀원은 오늘 이미 5개를 받았습니다'; end if;
+  blocked := public.can_receive(target_agent);
+  if blocked is not null then raise exception '%', blocked; end if;
   with picked as (
     select id from businesses
     where status = '재고' and assigned_to is null and city = target_city
@@ -190,10 +193,65 @@ begin
   return n;
 end $$;
 
+-- ── 공유 캘린더 개인 일정 (전원 열람, 작성은 본인) ──
+create table public.events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  event_date date not null,
+  text text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.events enable row level security;
+create policy "ev_select" on public.events for select to authenticated using (true);
+create policy "ev_insert" on public.events for insert to authenticated with check (user_id = auth.uid());
+create policy "ev_update" on public.events for update to authenticated using (user_id = auth.uid() or public.is_master());
+create policy "ev_delete" on public.events for delete to authenticated using (user_id = auth.uid() or public.is_master());
+
+-- ── 아침·저녁 보고 (팀장 필수, 평일) ──
+create table public.reports (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  report_date date not null,
+  type text not null check (type in ('morning','evening')),
+  no_visit boolean not null default false,
+  text text not null default '',
+  created_at timestamptz not null default now(),
+  unique (user_id, report_date, type)
+);
+alter table public.reports enable row level security;
+create policy "rp_select" on public.reports for select to authenticated using (true);
+create policy "rp_insert" on public.reports for insert to authenticated with check (user_id = auth.uid());
+create policy "rp_delete_master" on public.reports for delete to authenticated using (public.is_master());
+
+-- ── 배정 가능 여부 판정 (방치 15개 + 팀장 보고 의무) ──
+create or replace function public.can_receive(target uuid)
+returns text language plpgsql stable security definer set search_path = public as $$
+declare role_ text; today date := (now() at time zone 'Asia/Seoul')::date; prev date;
+begin
+  if (select count(*) from businesses
+       where assigned_to = target and status = '배분됨'
+         and assigned_at < now() - interval '3 days') >= 15 then
+    return '방치 업체가 15개 이상입니다. 정리(연락/탈락) 후 배정할 수 있습니다';
+  end if;
+  select role into role_ from profiles where id = target;
+  if role_ = 'agent' and extract(isodow from today) < 6 then
+    if not exists (select 1 from reports where user_id = target and report_date = today and type = 'morning') then
+      return '오늘 아침 보고 미제출 — 보고 후 배정할 수 있습니다';
+    end if;
+    prev := today - case when extract(isodow from today) = 1 then 3 else 1 end;  -- 월요일이면 금요일
+    if exists (select 1 from profiles p where p.id = target
+                and (p.created_at at time zone 'Asia/Seoul')::date <= prev)
+       and not exists (select 1 from reports where user_id = target and report_date = prev and type = 'evening') then
+      return '어제 저녁 보고 미제출 — 보고 후 배정할 수 있습니다';
+    end if;
+  end if;
+  return null;
+end $$;
+
 -- ── RPC: 담당자 변경 (지점장·총괄이 배분된 업체를 다른 사람/본인에게 이동) ──
 create or replace function public.reassign_biz(biz_id uuid, target_agent uuid)
 returns void language plpgsql security definer set search_path = public as $$
-declare quota int;
+declare quota int; blocked text;
 begin
   if not public.is_mgr() then raise exception '권한이 없습니다'; end if;
   if not exists (select 1 from businesses where id = biz_id and status <> '재고') then
@@ -204,6 +262,8 @@ begin
   end if;
   quota := 5 - public.received_today(target_agent);
   if quota <= 0 then raise exception '받는 분이 오늘 이미 5개를 받았습니다. 내일 옮기거나 재고로 회수해 주세요.'; end if;
+  blocked := public.can_receive(target_agent);
+  if blocked is not null then raise exception '%', blocked; end if;
   update businesses
      set assigned_to = target_agent, assigned_by = auth.uid(), assigned_at = now()
    where id = biz_id;
@@ -230,7 +290,10 @@ begin
   if new_status is null or new_status not in ('배분됨','연락중','미팅예정','미팅완료','계약','보류','탈락') then
     raise exception '잘못된 상태입니다';
   end if;
-  update businesses set status = new_status, next_action_date = next_date where id = biz_id;
+  update businesses
+     set status = new_status, next_action_date = next_date,
+         status_changed_at = case when status <> new_status then now() else status_changed_at end
+   where id = biz_id;
 end $$;
 
 -- ── RPC: 메모 수정 (담당 팀장 + 관리자) ──
@@ -267,6 +330,12 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.events;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.reports;
 exception when duplicate_object then null; end $$;
 
 -- ── 마지막: 역할 지정 (해당 이메일로 먼저 회원가입한 뒤 실행) ──
