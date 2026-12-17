@@ -223,27 +223,15 @@ create policy "rp_select" on public.reports for select to authenticated using (t
 create policy "rp_insert" on public.reports for insert to authenticated with check (user_id = auth.uid());
 create policy "rp_delete_master" on public.reports for delete to authenticated using (public.is_master());
 
--- ── 배정 가능 여부 판정 (방치 15개 + 팀장 보고 의무) ──
+-- ── 배정 가능 여부 판정 (방치 15개 이상이면 차단) ──
+-- (아침·저녁 보고 의무는 2026-12 폐지. reports 테이블은 기존 기록 보존용으로만 남김)
 create or replace function public.can_receive(target uuid)
 returns text language plpgsql stable security definer set search_path = public as $$
-declare role_ text; today date := (now() at time zone 'Asia/Seoul')::date; prev date;
 begin
   if (select count(*) from businesses
        where assigned_to = target and status = '배분됨'
          and assigned_at < now() - interval '3 days') >= 15 then
     return '방치 업체가 15개 이상입니다. 정리(연락/탈락) 후 배정할 수 있습니다';
-  end if;
-  select role into role_ from profiles where id = target;
-  if role_ = 'agent' and extract(isodow from today) < 6 then
-    if not exists (select 1 from reports where user_id = target and report_date = today and type = 'morning') then
-      return '오늘 아침 보고 미제출 — 보고 후 배정할 수 있습니다';
-    end if;
-    prev := today - case when extract(isodow from today) = 1 then 3 else 1 end;  -- 월요일이면 금요일
-    if exists (select 1 from profiles p where p.id = target
-                and (p.created_at at time zone 'Asia/Seoul')::date <= prev)
-       and not exists (select 1 from reports where user_id = target and report_date = prev and type = 'evening') then
-      return '어제 저녁 보고 미제출 — 보고 후 배정할 수 있습니다';
-    end if;
   end if;
   return null;
 end $$;

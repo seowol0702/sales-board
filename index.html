@@ -93,15 +93,6 @@
   .cal-ev.plan { background: #fef3c7; color: #92400e; }
   .cal-ev.ev { background: #d1fae5; color: #065f46; }
   .cal-ev.more { background: none; color: var(--gray); }
-  #reportBanner { flex-shrink: 0; }
-  #reportBanner .rb { display: flex; align-items: center; gap: 8px; padding: 9px 14px;
-    font-size: 13.5px; font-weight: 700; cursor: pointer; }
-  #reportBanner .rb.red { background: #fef2f2; color: var(--red); border-bottom: 1px solid #fecaca; }
-  #reportBanner .rb.green { background: #f0fdf4; color: #15803d; border-bottom: 1px solid #bbf7d0; }
-  #reportBanner .rb span { flex: 1; }
-  .rep-biz { display: flex; align-items: center; gap: 8px; padding: 9px 10px;
-    border: 1px solid var(--border); border-radius: 10px; margin-bottom: 6px; font-size: 14px; }
-  .rep-biz input { width: 18px; height: 18px; }
 
   /* 지역 */
   .prov-tabs { display: flex; gap: 6px; padding: 12px 12px 0; flex-wrap: wrap; }
@@ -224,7 +215,6 @@
     <h1 id="hdTitle">📋 미팅 업체 현황판</h1>
     <span class="who" id="whoami"></span>
   </header>
-  <div id="reportBanner"></div>
   <main>
     <div class="view active" id="viewCal">
       <div id="calHead">
@@ -255,12 +245,6 @@
 <div class="sheet" id="daySheet">
   <div class="sheet-head"><h2 id="dayTitle"></h2><button class="close-x" onclick="closeSheet('daySheet')">✕</button></div>
   <div class="sheet-body" id="dayBody"></div>
-</div>
-
-<!-- 아침/저녁 보고 -->
-<div class="sheet" id="reportSheet">
-  <div class="sheet-head"><h2 id="rpTitle"></h2><button class="close-x" onclick="closeSheet('reportSheet')">✕</button></div>
-  <div class="sheet-body" id="rpBody"></div>
 </div>
 
 <!-- 진행 건 보드 (지점장/총괄) -->
@@ -356,7 +340,7 @@ function parseRegion(addr){
 }
 
 /* ───── 상태 ───── */
-let me=null, profiles=[], businesses=[], visitsByBiz={}, allVisits=[], commentsByBiz={}, poolStock=[], allEvents=[], allReports=[];
+let me=null, profiles=[], businesses=[], visitsByBiz={}, allVisits=[], commentsByBiz={}, poolStock=[], allEvents=[];
 let calMonth=new Date(); calMonth.setDate(1);
 let regionNav={ prov:'전체', city:null };   // 지역 탭 탐색 상태
 let regionFilter={ q:'', status:'전체', agent:'전체', showDropped:false };
@@ -411,19 +395,16 @@ async function enterApp(){
 
 /* ───── 데이터 ───── */
 async function loadData(showToast){
-  const since=new Date(Date.now()-14*86400000).toISOString().slice(0,10);
-  const [p,b,v,c,ev,rp]=await Promise.all([
+  const [p,b,v,c,ev]=await Promise.all([
     sb.from('profiles').select('id,name,role,created_at').order('name'),
     sb.from('businesses').select('*').order('created_at'),
     sb.from('visits').select('*').order('no'),
     sb.from('comments').select('*').order('created_at'),
-    sb.from('events').select('*').order('event_date'),
-    sb.from('reports').select('*').gte('report_date',since).order('created_at')
+    sb.from('events').select('*').order('event_date')
   ]);
   if(p.error||b.error||v.error||c.error){ toast('데이터를 불러오지 못했습니다'); return; }
   profiles=p.data; businesses=b.data; allVisits=v.data;
-  allEvents=ev.data||[]; allReports=rp.data||[];
-  renderBanner();
+  allEvents=ev.data||[];
   // 재고 숫자는 총괄만, 지점장은 지역명만(배분용), 팀장은 아무것도 안 봄
   if(isMaster()){ const ps=await sb.rpc('pool_stock'); poolStock=ps.data||[]; }
   else if(isMgr()){ const ps=await sb.rpc('pool_regions'); poolStock=(ps.data||[]).map(r=>({ ...r, cnt:null })); }
@@ -443,32 +424,11 @@ function assigned(){ return businesses.filter(b=>b.status!=='재고'); }
 function alive(list){ return list.filter(b=>b.status!=='탈락'); }
 function stockMap(){ const m={}; poolStock.forEach(r=>m[r.city]=Number(r.cnt)); return m; }
 function stockTotal(){ return poolStock.reduce((s,r)=>s+Number(r.cnt),0); }
-/* ───── 보고/일정 헬퍼 ───── */
-function isWeekday(ds){ const d=new Date(ds+'T00:00:00').getDay(); return d>=1&&d<=5; }
-function prevWorkday(ds){ const d=new Date(ds+'T00:00:00'); do{ d.setDate(d.getDate()-1); }while(d.getDay()===0||d.getDay()===6); return dstr(d); }
-function reportOf(uid,date,type){ return allReports.find(r=>r.user_id===uid&&r.report_date===date&&r.type===type); }
-// 밀린 보고 목록 (팀장만 보고 의무)
-function pendingMyReports(){
-  if(!me||me.role!=='agent') return [];
-  const t=todayStr(), out=[];
-  const joined=(profiles.find(p=>p.id===me.id)?.created_at||'').slice(0,10);
-  const prev=prevWorkday(t);
-  if(joined&&joined<=prev&&!reportOf(me.id,prev,'evening')) out.push({type:'evening',date:prev,label:`${prev.slice(5).replace('-','/')} 저녁 보고`});
-  if(isWeekday(t)&&!reportOf(me.id,t,'morning')) out.push({type:'morning',date:t,label:'오늘 아침 보고'});
-  return out;
-}
 // 배정 차단 사유 (서버 can_receive와 동일 규칙 — 화면 표시용)
 function blockedReason(uid){
-  const p=profiles.find(x=>x.id===uid);
   const ng=businesses.filter(b=>b.assigned_to===uid&&b.status==='배분됨'&&b.assigned_at
     &&(Date.now()-new Date(b.assigned_at).getTime())/86400000>=3).length;
-  if(ng>=15) return `방치 ${ng}개`;
-  if(p?.role==='agent'&&isWeekday(todayStr())){
-    if(!reportOf(uid,todayStr(),'morning')) return '아침 보고 미제출';
-    const prev=prevWorkday(todayStr());
-    if((p.created_at||'').slice(0,10)<=prev&&!reportOf(uid,prev,'evening')) return '어제 저녁 보고 미제출';
-  }
-  return null;
+  return ng>=15?`방치 ${ng}개`:null;
 }
 // 일정(오늘 할 일·방문 예정·캘린더 ★)에 올릴 업체: 날짜가 있고 보류·계약·탈락이 아닌 것
 function hasPlan(b){ return !!b.next_action_date && !['보류','계약','탈락','재고'].includes(b.status); }
@@ -839,83 +799,6 @@ async function doReturnPool(id){
   closeDetail(); renderCurrent(); toast('재고로 회수했습니다');
 }
 
-/* ───── 아침/저녁 보고 ───── */
-function renderBanner(){
-  const el=$('reportBanner'); if(!el) return;
-  if(!me||me.role!=='agent'){ el.innerHTML=''; return; }
-  const pend=pendingMyReports();
-  let html=pend.map(p=>`<div class="rb red" onclick="openReport('${p.type}','${p.date}')">
-    <span>📋 ${p.label}를 아직 안 했습니다 — 제출 전까지 디비를 받을 수 없어요</span><b>쓰기 ›</b></div>`).join('');
-  const t=todayStr();
-  if(!pend.length&&isWeekday(t)&&!reportOf(me.id,t,'evening')){
-    html+=`<div class="rb green" onclick="openReport('evening','${t}')">
-      <span>🌙 오늘 마무리하셨으면 저녁 보고를 올려주세요</span><b>쓰기 ›</b></div>`;
-  }
-  el.innerHTML=html;
-}
-function openReport(type,date){
-  const label=date===todayStr()?'오늘':date.slice(5).replace('-','/');
-  if(type==='morning'){
-    $('rpTitle').textContent=`🌅 ${label} 아침 보고`;
-    const mine=alive(businesses.filter(b=>b.assigned_to===me.id&&b.status!=='재고'));
-    $('rpBody').innerHTML=`
-      <div class="muted" style="margin-bottom:10px">오늘 방문할 업체를 체크하세요. 체크한 업체는 캘린더에 ★로 올라갑니다.</div>
-      ${mine.map(b=>`<label class="rep-biz"><input type="checkbox" class="rpChk" value="${b.id}" ${b.next_action_date===date?'checked':''}>
-        <span style="flex:1">${esc(b.name)} <span class="muted">${esc(b.city)}</span></span>${stChip(b.status)}</label>`).join('')
-        ||'<div class="muted">보유 업체가 없습니다</div>'}
-      <label class="rep-biz" style="border-color:#fecaca"><input type="checkbox" id="rpNoVisit">
-        <span>오늘 업체 방문 없음</span></label>
-      <div class="field"><label>일정·계획 (방문 외 일정도 자유롭게 — 공유 캘린더에 올라갑니다)</label>
-        <textarea id="rpText" placeholder="예: 오전 원주 3곳 방문, 오후 사무실 서류 작업"></textarea></div>
-      <button class="btn save" style="width:100%" onclick="submitMorning('${date}')">아침 보고 제출</button>`;
-  }else{
-    $('rpTitle').textContent=`🌙 ${label} 저녁 보고`;
-    const vs=allVisits.filter(v=>v.created_by===me.id&&v.visit_date===date);
-    const morning=reportOf(me.id,date,'morning');
-    const needReason=morning&&!morning.no_visit&&vs.length===0;
-    $('rpBody').innerHTML=`
-      <div class="section-title" style="margin-top:0"><span>오늘 방문 기록 (${vs.length}건) — 자동 집계</span></div>
-      ${vs.map(v=>{const b=businesses.find(x=>x.id===v.business_id);
-        return `<div class="tl-item visit"><div class="tl-head"><b>${v.no}차</b><span>${esc(b?.name||'')}</span></div>
-          <div class="tl-text">${esc(v.note)}</div></div>`;}).join('')
-        ||'<div class="muted" style="margin-bottom:10px">오늘 등록된 방문 기록이 없습니다</div>'}
-      ${needReason?'<div class="muted" style="color:var(--red);font-weight:700;margin-bottom:6px">아침에 방문 예정이라고 했는데 방문 기록이 없습니다. 사유를 적어주세요.</div>':''}
-      <div class="field"><label>하루 마무리 코멘트${needReason?' (필수)':''}</label>
-        <textarea id="rpText" placeholder="예: 2곳 미팅 완료, 1곳 사장님 부재로 재방문 예정"></textarea></div>
-      <button class="btn save" style="width:100%" onclick="submitEvening('${date}',${needReason})">저녁 보고 제출</button>`;
-  }
-  $('reportSheet').classList.add('open');
-}
-async function submitMorning(date){
-  const checked=[...document.querySelectorAll('.rpChk:checked')].map(c=>c.value);
-  const noVisit=$('rpNoVisit').checked&&checked.length===0;
-  const text=$('rpText').value.trim();
-  if(!checked.length&&!noVisit){ toast('방문할 업체를 체크하거나 "방문 없음"을 선택해 주세요'); return; }
-  if(noVisit&&!text){ toast('방문이 없는 날은 일정·사유를 적어주세요'); return; }
-  const { error }=await sb.from('reports').insert({ user_id:me.id, report_date:date, type:'morning', no_visit:noVisit, text });
-  if(error){ toast(error.message.includes('duplicate')?'이미 제출된 보고입니다':'제출 실패: '+error.message); return; }
-  for(const id of checked){
-    const b=businesses.find(x=>x.id===id);
-    if(b&&b.next_action_date!==date){
-      await sb.rpc('set_status',{ biz_id:id, new_status:b.status==='재고'?'배분됨':b.status, next_date:date });
-      b.next_action_date=date;
-    }
-  }
-  if(text) await sb.from('events').insert({ user_id:me.id, event_date:date, text });
-  await loadData();
-  closeSheet('reportSheet');
-  toast('아침 보고 제출 완료! 오늘도 화이팅 💪');
-}
-async function submitEvening(date,needReason){
-  const text=$('rpText').value.trim();
-  if(needReason&&!text){ toast('방문 못 간 사유를 적어주세요'); return; }
-  const { error }=await sb.from('reports').insert({ user_id:me.id, report_date:date, type:'evening', text });
-  if(error){ toast(error.message.includes('duplicate')?'이미 제출된 보고입니다':'제출 실패: '+error.message); return; }
-  await loadData();
-  closeSheet('reportSheet');
-  toast('저녁 보고 제출 완료! 수고하셨습니다 🌙');
-}
-
 /* ───── 공유 캘린더 개인 일정 ───── */
 async function addEvent(date){
   const text=$('dayEvText').value.trim();
@@ -977,23 +860,10 @@ function renderAdmin(){
       ${isMaster()&&p.id!==me.id?`<button class="btn cancel small" onclick="event.stopPropagation();resetPw('${p.id}','${esc(p.name)}')">🔑</button>`:''}</div>`;
   }).join('');
 
-  // 오늘 보고 현황 (팀장만 보고 의무)
-  const t=todayStr();
-  const repRows=profiles.filter(p=>p.role==='agent').map(p=>{
-    const m=reportOf(p.id,t,'morning'), e=reportOf(p.id,t,'evening');
-    const tm=r=>r?new Date(r.created_at).toTimeString().slice(0,5):null;
-    return `<div class="dash-row" style="cursor:pointer" onclick="openAgent('${p.id}')">
-      <div class="nm">${esc(p.name)}</div>
-      <div class="st">아침 ${m?`<b style="color:var(--green)">✅ ${tm(m)}</b>`:'<b class="low">❌</b>'}
-        · 저녁 ${e?`<b style="color:var(--green)">✅ ${tm(e)}</b>`:'<b class="low">❌</b>'}</div></div>`;
-  }).join('');
   const blockedRows=profiles.filter(p=>p.role!=='master').map(p=>({p,r:blockedReason(p.id)}))
     .filter(x=>x.r).map(x=>`<div class="muted" style="color:var(--red);font-weight:700">⛔ ${esc(x.p.name)}: ${esc(x.r)}</div>`).join('');
 
   v.innerHTML=`
-    ${isMgr()&&isWeekday(t)?`
-    <div class="card"><h3>📋 오늘 보고 현황</h3>
-      ${repRows||'<div class="muted">보고 대상 팀장이 없습니다</div>'}</div>`:''}
     ${isMgr()?`
     <div class="card"><h3>📈 진행 건 보드</h3>
       <button class="btn save" style="width:100%" onclick="openPipe()">미팅예정·미팅완료·보류 건 보기</button></div>`:''}
@@ -1062,12 +932,6 @@ function openAgent(id){
     ${due.length?`<div class="section-title"><span>🔥 오늘 할 일 · 예정일 지난 것 (${due.length})</span></div>`+due.map(bizItemHtml).join(''):''}
     ${neglected.length?`<div class="section-title" style="color:var(--red)"><span>⚠ 방치 · 3일 이상 미접촉 (${neglected.length})</span></div>`+neglected.map(bizItemHtml).join(''):''}
     ${upcoming.length?`<div class="section-title"><span>📅 방문 예정 (${upcoming.length})</span></div>`+upcoming.slice(0,10).map(bizItemHtml).join(''):''}
-    <div class="section-title"><span>📋 최근 보고</span></div>
-    ${allReports.filter(r=>r.user_id===id).sort((a,c)=>(c.created_at||'').localeCompare(a.created_at||'')).slice(0,4)
-      .map(r=>`<div class="tl-item"><div class="tl-head"><b>${r.report_date.slice(5).replace('-','/')} ${r.type==='morning'?'🌅 아침':'🌙 저녁'}</b>
-        ${r.no_visit?'<span class="badge gray">방문 없음</span>':''}</div>
-        <div class="tl-text">${esc(r.text)||'<span class="muted">내용 없음</span>'}</div></div>`).join('')
-      ||'<div class="muted">아직 보고가 없습니다</div>'}
     <div class="section-title"><span>🕘 최근 활동</span></div>
     ${acts.map(a=>`<div class="tl-item" style="cursor:pointer" onclick="openDetail('${a.bid}')">
       <div class="tl-head"><span>${esc((a.at||'').slice(0,10))}</span></div>${a.html}</div>`).join('')||'<div class="muted">아직 활동이 없습니다</div>'}
