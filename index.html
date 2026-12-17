@@ -470,6 +470,8 @@ function blockedReason(uid){
   }
   return null;
 }
+// 일정(오늘 할 일·방문 예정·캘린더 ★)에 올릴 업체: 날짜가 있고 보류·계약·탈락이 아닌 것
+function hasPlan(b){ return !!b.next_action_date && !['보류','계약','탈락','재고'].includes(b.status); }
 // 진행 건이 한 상태에 머문 일수
 function staleDays(b){
   const base=b.status_changed_at||b.assigned_at;
@@ -521,10 +523,10 @@ function renderMine(){
   const today=todayStr();
   const mineAll=businesses.filter(b=>b.assigned_to===me.id&&b.status!=='재고');
   const mine=alive(mineAll);
-  const due=mine.filter(b=>b.next_action_date&&b.next_action_date<=today)
+  const due=mine.filter(b=>hasPlan(b)&&b.next_action_date<=today)
     .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
   const dueSet=new Set(due.map(b=>b.id));
-  const upcoming=mine.filter(b=>!dueSet.has(b.id)&&b.next_action_date&&b.next_action_date>today)
+  const upcoming=mine.filter(b=>!dueSet.has(b.id)&&hasPlan(b)&&b.next_action_date>today)
     .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
   const upSet=new Set(upcoming.map(b=>b.id));
   let rest=mine.filter(b=>!dueSet.has(b.id)&&!upSet.has(b.id));
@@ -562,7 +564,7 @@ function calMove(d){ calMonth.setMonth(calMonth.getMonth()+d); renderCal(); }
 function dstr(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 let calAgentFilter='all';
 function calVisits(){ return allVisits.filter(v=>calAgentFilter==='all'||v.created_by===calAgentFilter); }
-function calPlans(){ return alive(assigned()).filter(b=>b.next_action_date&&(calAgentFilter==='all'||b.assigned_to===calAgentFilter)); }
+function calPlans(){ return assigned().filter(b=>hasPlan(b)&&(calAgentFilter==='all'||b.assigned_to===calAgentFilter)); }
 function renderCal(){
   const y=calMonth.getFullYear(), m=calMonth.getMonth();
   $('calTitle').textContent=`${y}년 ${m+1}월`;
@@ -771,7 +773,8 @@ function closeDetail(){ $('detailSheet').classList.remove('open'); currentDetail
 async function changeStatus(id,s){
   const b=businesses.find(x=>x.id===id);
   if(s==='탈락'&&!confirm(`'${b.name}' 업체를 버리기(탈락) 처리할까요?\n목록·캘린더·지도에서 숨겨집니다. (기록은 보존)`)) return;
-  const next=$('dtNext')?($('dtNext').value||null):b.next_action_date;
+  // 보류·계약·탈락은 일정이 끝난 상태라 다음 일정을 비움
+  const next=['보류','계약','탈락'].includes(s)?null:($('dtNext')?($('dtNext').value||null):b.next_action_date);
   const { error }=await sb.rpc('set_status',{ biz_id:id, new_status:s, next_date:next });
   if(error){ toast('변경 실패: '+error.message); return; }
   if(b.status!==s) b.status_changed_at=new Date().toISOString();
@@ -965,7 +968,7 @@ function renderAdmin(){
   const agentRows=agentsAll.map(p=>{
     const mine=alive(businesses.filter(b=>b.assigned_to===p.id&&b.status!=='재고'));
     const week=allVisits.filter(x=>x.created_by===p.id&&x.visit_date>=weekAgo).length;
-    const due=mine.filter(b=>b.next_action_date&&b.next_action_date<=today).length;
+    const due=mine.filter(b=>hasPlan(b)&&b.next_action_date<=today).length;
     const deal=mine.filter(b=>b.status==='계약').length;
     const ng=mine.filter(b=>neglectDays(b)).length;
     return `<div class="dash-row" style="cursor:pointer" onclick="openAgent('${p.id}')">
@@ -1034,9 +1037,9 @@ function openAgent(id){
   const today=todayStr();
   const mine=businesses.filter(b=>b.assigned_to===id&&b.status!=='재고');
   const act=alive(mine);
-  const due=act.filter(b=>b.next_action_date&&b.next_action_date<=today)
+  const due=act.filter(b=>hasPlan(b)&&b.next_action_date<=today)
     .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
-  const upcoming=act.filter(b=>b.next_action_date&&b.next_action_date>today)
+  const upcoming=act.filter(b=>hasPlan(b)&&b.next_action_date>today)
     .sort((a,c)=>a.next_action_date.localeCompare(c.next_action_date));
   const neglected=act.filter(b=>neglectDays(b))
     .sort((a,c)=>(a.assigned_at||'').localeCompare(c.assigned_at||''));
